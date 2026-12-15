@@ -1,0 +1,18 @@
+[Unit]
+Description=Hutr private rootless container runtime
+After=local-fs.target
+
+[Service]
+Type=exec
+User=hutr
+Group=hutr
+UMask=0077
+Delegate=yes
+ProtectControlGroups=private
+KillMode=control-group
+TimeoutStopSec=30s
+Environment=HOME=/home/hutr XDG_RUNTIME_DIR=/home/hutr/.local/run/hutr/xdg PATH=/usr/sbin:/usr/bin:/sbin:/bin
+ExecStartPre=/usr/bin/install -d -m 0700 /home/hutr/.local /home/hutr/.local/share /home/hutr/.local/share/hutr /home/hutr/.local/share/hutr/root /home/hutr/.local/share/hutr/opt /home/hutr/.local/run /home/hutr/.local/run/hutr /home/hutr/.local/run/hutr/state /home/hutr/.local/run/hutr/xdg
+ExecStart=/bin/sh /usr/lib/hutr/start-delegated-runtime.sh /usr/bin/rootlesskit --copy-up=/run /usr/bin/unshare --net -- /usr/bin/containerd --config /etc/hutr/containerd.toml
+ExecStopPost=/usr/bin/rm -f -- /home/hutr/.local/run/hutr/containerd.sock /home/hutr/.local/run/hutr/containerd.sock.ttrpc
+ExecStopPost=/usr/bin/rm -rf --one-file-system -- /home/hutr/.local/run/hutr/state /home/hutr/.local/run/hutr/xdg

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Диагностика · Hutr</title>
+  <link rel="stylesheet" href="session.css">
+  <link rel="stylesheet" href="diagnostics.css">
+  <link rel="stylesheet" href="library.css">
+  <script src="clean-links.js" defer></script>
+  <script src="diagnostics.js" defer></script>
+  <script src="library.js" defer></script>
+</head>
+<body class="diagnostics">
+  <header>
+    <a class="brand" aria-label="Hutr" href="start.html"><img class="mark" src="hutr.svg" alt="Hutr"></a>
+    <div class="identity"><span id="profile">Текущий профиль</span></div>
+  </header>
+  <main>
+    <div class="row heading">
+      <div><h1>Диагностика</h1><p>Локальные проверки в этой вкладке. Данные не отправляются на сервер.</p></div>
+      <button id="run" type="button" disabled>Проверить ещё раз</button>
+    </div>
+    <section class="live">
+      <div class="row"><h2>Камера</h2><button id="check-video" type="button">Проверить видео</button></div>
+      <select id="video-input" aria-label="Выбрать камеру" hidden></select>
+      <video id="camera" autoplay muted playsinline hidden></video>
+      <p id="video-state" aria-live="polite">Покажем изображение после разрешения доступа.</p>
+      <div class="permission"><span id="video-permission"></span><button id="video-settings" type="button" hidden>Настройки камеры</button></div>
+      <div class="signal" id="video-signal" hidden>
+        <span>На экране</span><strong id="video-rate">Ждём кадр…</strong>
+      </div>
+    </section>
+    <section class="live">
+      <div class="row"><h2>Микрофон</h2><button id="check-audio" type="button">Проверить звук</button></div>
+      <select id="audio-input" aria-label="Выбрать микрофон" hidden></select>
+      <p id="audio-state" aria-live="polite">Уровень сигнала без записи и вывода звука.</p>
+      <div class="permission"><span id="audio-permission"></span><button id="audio-settings" type="button" hidden>Настройки микрофона</button></div>
+      <div class="signal" id="audio-signal" hidden>
+        <span>Пик сигнала</span><strong id="audio-peak">Ждём звук…</strong>
+        <meter id="level" min="-60" max="0" value="-60" aria-label="Пиковый уровень микрофона в дБFS"></meter>
+        <div class="scale" aria-hidden="true"><span>−60</span><span>−45</span><span>−30</span><span>−15</span><span>0</span></div>
+        <p id="audio-hint"></p>
+        <div class="history">
+          <div class="scale"><span>Уровень за 10 секунд</span><span>Сейчас</span></div>
+          <canvas id="peaks" width="720" height="152" aria-hidden="true"></canvas>
+        </div>
+        <div class="listen">
+          <button type="button" id="listen" aria-pressed="false" aria-describedby="echo">Прослушать</button>
+          <p id="echo">Используйте наушники, чтобы избежать эха.</p>
+        </div>
+      </div>
+    </section>
+    <section id="media-library" hidden></section>
+    <section class="link-test">
+      <div class="row"><h2>Очистка ссылок</h2><button id="test-link" type="button">Проверить</button></div>
+      <input id="sample-url" aria-label="Ссылка для проверки" value="https://example.org/?utm_source=test&amp;page=2&amp;gclid=demo" spellcheck="false" autocomplete="off" maxlength="8192">
+      <div id="link-result" aria-live="polite">
+        <div id="link-before" hidden><p>Исходная ссылка</p><code id="original-url"></code></div>
+        <div><p id="link-count"></p><output id="clean-url"></output></div>
+      </div>
+    </section>
+    <section class="browser-state" aria-labelledby="browser-heading">
+      <h2 id="browser-heading">В этой вкладке</h2>
+      <dl>
+        <div><dt>Язык</dt><dd id="page-language"></dd></div>
+        <div><dt>Do Not Track</dt><dd id="page-dnt"></dd></div>
+        <div><dt>Масштаб</dt><dd id="page-zoom"></dd></div>
+        <div><dt>Cookie</dt><dd id="page-cookies"></dd></div>
+        <div><dt>Сеть</dt><dd id="page-online"></dd></div>
+      </dl>
+    </section>
+    <section aria-labelledby="summary">
+      <div class="row"><h2 id="summary" aria-live="polite">Проверка…</h2><span id="elapsed"></span></div>
+      <progress id="progress" value="0" max="1" aria-label="Ход проверки"></progress>
+      <ol id="results"></ol>
+    </section>
+    <section aria-labelledby="log-title">
+      <div class="row"><h2 id="log-title">Журнал</h2><button id="clear" type="button">Очистить</button></div>
+      <pre id="log" role="log"></pre>
+      <div class="export">
+        <button id="save" type="button" disabled>Скачать отчёт JSON</button>
+        <p>Только результаты последней проверки и время запуска. Имя профиля и адреса в файл не попадут.</p>
+      </div>
+    </section>
+    <p>Проверки относятся к странице расширения Hutr. Сайты могут иметь другие разрешения и доступ к хранилищу.</p>
+  </main>
+</body>
+</html>

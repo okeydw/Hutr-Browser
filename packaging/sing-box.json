@@ -1,0 +1,13 @@
+{
+  "version": "1.14.9",
+  "file": "sing-box-1.14.9-windows-amd64.zip",
+  "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-windows-amd64.zip",
+  "size": 33253213,
+  "sha256": "51fe912f6b357aca1863a747e9e521603c922fdc1557eecbef5f1271186c76f1",
+  "source": "https://github.com/SagerNet/sing-box/tree/v1.14.9",
+  "files": {
+    "sing-box.exe": "3b05bed4dcbfcaf2cea3de786486d8bcc0354582b104a31db67c3a7c27ff9b2c",
+    "libcronet.dll": "605af9efeb8daeab3926f6c3f34e0f075edf31645e2952be2e2a5dca13a97fc2",
+    "LICENSE": "bb3805862b583aee73ad6f7805ec634747a37257a637a3069857843f05ea589c"
+  }
+}

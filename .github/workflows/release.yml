@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref_type == 'tag' && github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require CI and builds for the tagged commit
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+          test "$TAG" = "$(tr -d '\r\n' < packaging/release-version.txt)"
+          sha=$(git rev-parse HEAD)
+          git merge-base --is-ancestor HEAD origin/main
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$sha"
+          grep -Fxq "## $TAG" CHANGELOG.md
+          awk -v tag="## $TAG" '/^## / { if (found) exit; found = ($0 == tag); next } found' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md"
+          for workflow in ci build-full; do
+            run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow.yml/runs?branch=main&event=push&head_sha=$sha&status=success" --jq '.workflow_runs[0].id // empty')
+            [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "No successful $workflow run for $sha"; exit 1; }
+            echo "$workflow run $run_id"
+          done
+          echo "BUILD_RUN=$run_id" >> "$GITHUB_ENV"
+      - name: Download verified Full packages
+        run: |
+          set -euo pipefail
+          version=${TAG#v}
+          mkdir dist
+          for platform in windows-x86_64 linux-x86_64 linux-aarch64; do
+            gh run download "$BUILD_RUN" --name "Hutr-Full-$version-$platform" --dir dist
+          done
+          cd dist
+          for platform in windows-x86_64 linux-x86_64 linux-aarch64; do
+            sha256sum --strict -c "SHA256SUMS-$platform"
+          done
+          files=("Hutr-Full_${version}_x64.msi" "Hutr-Full_${version}_x64-setup.exe" "Hutr-Full_${version}_x64-portable.exe" "hutr-browser-$version-x86_64.flatpak")
+          for arch in x86_64 aarch64; do
+            deb=amd64
+            if [[ "$arch" == aarch64 ]]; then deb=arm64; fi
+            files+=("Hutr-Full-$version-$arch.run" "Hutr-Full-$version-$arch.AppImage" "hutr-browser-$version-1.$arch.rpm" "hutr-browser_${version}_$deb.deb")
+          done
+          sha256sum -- "${files[@]}" | LC_ALL=C sort > SHA256SUMS
+          sed -E 's/^([0-9a-f]{64}) [*]/\1  /; s/\r$//' SHA256SUMS-* | LC_ALL=C sort | diff -u SHA256SUMS -
+          mkdir ../assets
+          cp SHA256SUMS "${files[@]}" ../assets/
+      - name: Publish individual downloads
+        run: |
+          set -euo pipefail
+          options=()
+          if [[ "$TAG" == *-* ]]; then options+=(--prerelease); fi
+          gh release create "$TAG" assets/* --verify-tag --title "Hutr Browser $TAG" --notes-file "$RUNNER_TEMP/notes.md" "${options[@]}"
+          gh release view "$TAG" --json isDraft,assets --jq 'select(.isDraft == false and (.assets | length) == 13) | .assets[].name' | tee "$RUNNER_TEMP/published"
+          test "$(wc -l < "$RUNNER_TEMP/published")" = 13

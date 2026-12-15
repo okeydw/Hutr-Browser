@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>HTTP-запросы · Hutr</title>
+  <link rel="stylesheet" href="session.css">
+  <link rel="stylesheet" href="requests.css">
+  <script defer src="requests.js"></script>
+</head>
+<body class="requests">
+  <header>
+    <a class="brand" href="start.html" aria-label="Стартовая страница Hutr"><img class="mark" src="hutr.svg" alt="Hutr"></a>
+    <h1>HTTP-запросы</h1>
+    <span id="profile"></span>
+  </header>
+  <main>
+    <aside>
+      <div class="bar"><h2>Коллекции</h2><button id="new" type="button">+ Новый</button></div>
+      <input id="filter" type="search" aria-label="Поиск по коллекциям" placeholder="Найти запрос">
+      <nav id="list" aria-label="Запросы из лаунчера"></nav>
+      <p id="guide">В лаунчере откройте «Запросы», выберите коллекцию и разрешите доступ этому профилю. Затем перезапустите сессию.</p>
+    </aside>
+    <section>
+      <div class="bar">
+        <h2 id="title">Новый запрос</h2>
+        <button id="send" type="button" title="Ctrl + Enter">Отправить</button>
+      </div>
+      <textarea id="raw" aria-label="HTTP-запрос" autocapitalize="off" autocomplete="off" spellcheck="false" wrap="off" placeholder="GET https://example.org/ HTTP/1.1&#10;Accept: application/json&#10;&#10;"></textarea>
+      <p>Метод и полный URL в первой строке. Отделите тело от заголовков пустой строкой. Ctrl + Enter для отправки.</p>
+    </section>
+    <section>
+      <div class="bar"><h2>Ответ</h2><span id="status" role="status">Нет ответа</span></div>
+      <pre id="result" tabindex="0" aria-label="Ответ сервера">Здесь появятся доступные заголовки и тело ответа.</pre>
+      <p>Действуют правила CORS. Cookies сайтов не используются. Размер ответа на экране до 1 МиБ.</p>
+    </section>
+  </main>
+</body>
+</html>

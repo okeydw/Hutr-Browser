@@ -1,0 +1,10 @@
+version = 2
+root = "/home/hutr/.local/share/hutr/root"
+state = "/home/hutr/.local/run/hutr/state"
+disabled_plugins = ["io.containerd.grpc.v1.cri"]
+
+[grpc]
+  address = "/home/hutr/.local/run/hutr/containerd.sock"
+
+[plugins."io.containerd.internal.v1.opt"]
+  path = "/home/hutr/.local/share/hutr/opt"

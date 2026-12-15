@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check project files
+        run: |
+          test -s README.md
+          grep -q '^# Hutr Browser' README.md
+          test -s packaging/release-version.txt
+          git show --check --format= HEAD
+      - name: Install Rust
+        if: ${{ hashFiles('Cargo.toml') != '' }}
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Check formatting
+        if: ${{ hashFiles('Cargo.toml') != '' }}
+        continue-on-error: true
+        run: cargo +stable fmt --all -- --check
+      - name: Check Rust
+        if: ${{ hashFiles('Cargo.toml') != '' }}
+        run: |
+          lock=()
+          if [[ -f Cargo.lock ]]; then lock=(--locked); fi
+          cargo +stable clippy --workspace --all-targets "${lock[@]}"
+          cargo +stable test --workspace "${lock[@]}"

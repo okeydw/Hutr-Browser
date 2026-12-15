@@ -1,0 +1,94 @@
+name: Build Hutr Full
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Full ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x86_64
+            exe: hutr-browser.exe
+          - os: ubuntu-22.04
+            platform: linux-x86_64
+            exe: hutr-browser
+          - os: ubuntu-22.04-arm
+            platform: linux-aarch64
+            exe: hutr-browser
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      EXE: ${{ matrix.exe }}
+      PYTHONUTF8: '1'
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Validate version
+        run: |
+          version=$(tr -d '\r\n' < packaging/release-version.txt)
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          python -c 'import sys,tomllib; assert all(tomllib.load(open(p,"rb"))["package"]["version"]==sys.argv[1] for p in ["Cargo.toml","crates/hutr-sdk/Cargo.toml"])' "${version#v}"
+          echo "VERSION=${version#v}" >> "$GITHUB_ENV"
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libdbus-1-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev libx11-dev libxi-dev libgtk-3-dev libnss3 libgbm1 libxss1 libxtst6 libcups2 libdrm2 libxcomposite1 libxrandr2 libxdamage1 libatk-bridge2.0-0 rpm squashfs-tools desktop-file-utils zsync flatpak
+      - name: Compile release
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          cargo build --locked --release --bin hutr-browser
+      - name: Verify and stage Chromium
+        run: python scripts/package.py stage "$PLATFORM" "target/release/$EXE" package
+      - name: Windows MSI, Setup and Portable
+        if: runner.os == 'Windows'
+        run: |
+          python scripts/package.py msi "$PLATFORM" package dist "v$VERSION"
+          python scripts/package.py setup "$PLATFORM" dist/Hutr.msi dist
+          python scripts/package.py portable "$PLATFORM" package dist
+          python tests/smoke/smoke-setup.py dist/Hutr-Full-Setup.exe package
+          python tests/smoke/smoke-portable.py dist/Hutr-Full-Portable.exe package
+          python tests/smoke/smoke-portable-vpn.py dist/Hutr-Full-Portable.exe
+          mv dist/Hutr.msi "dist/Hutr-Full_${VERSION}_x64.msi"
+          mv dist/Hutr-Full-Setup.exe "dist/Hutr-Full_${VERSION}_x64-setup.exe"
+          mv dist/Hutr-Full-Portable.exe "dist/Hutr-Full_${VERSION}_x64-portable.exe"
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: bash packaging/linux-packages.sh
+      - name: Checksums
+        if: success()
+        run: |
+          cd dist
+          sha256sum -- * > "SHA256SUMS-$PLATFORM"
+          sha256sum -c "SHA256SUMS-$PLATFORM"
+          cat "SHA256SUMS-$PLATFORM"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Hutr-Full-${{ env.VERSION }}-${{ matrix.platform }}
+          path: dist/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

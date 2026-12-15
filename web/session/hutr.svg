@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 28">
+  <style>svg{color:#f3f4fc}@media(prefers-color-scheme:light){svg{color:#1d2032}stop:first-child{stop-color:#a36df3}stop:last-child{stop-color:#572bbf}}</style>
+  <defs><linearGradient id="brand" x2="0" y2="1"><stop stop-color="#dea9ff"/><stop offset="1" stop-color="#8251f5"/></linearGradient></defs>
+  <path fill="url(#brand)" transform="matrix(1 0 -.20 1 5.4 0)" d="M0 1h7v10h10V1h7v26h-7V17H7v10H0z"/>
+  <path transform="matrix(1 0 -.20 1 4 0)" fill="none" stroke="currentColor" stroke-width="4.7" d="M32 8v10.5a6.75 6.75 0 0 0 13.5 0M45.5 8v19M56 2v18.5a4.5 4.5 0 0 0 4.5 4.5h4M50 10.5h14M71 8v19M71 18a8 8 0 0 1 8-8h3"/>
+</svg>

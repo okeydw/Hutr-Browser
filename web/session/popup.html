@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Профиль Hutr</title>
+  <link rel="stylesheet" href="session.css">
+  <link rel="stylesheet" href="library.css">
+  <script defer src="session.js"></script>
+  <script defer src="media-timeline.js"></script>
+  <script defer src="waveform.js"></script>
+  <script defer src="library.js"></script>
+  <script defer src="player.js"></script>
+</head>
+<body class="popup">
+  <header>
+    <span class="brand"><img class="mark" src="hutr.svg" alt="Hutr"></span>
+    <h1 id="profile"></h1>
+  </header>
+  <nav role="tablist" aria-label="Разделы">
+    <button id="profile-tab" role="tab" aria-selected="true" aria-controls="profile-pane">Профиль</button>
+    <button id="player-tab" role="tab" aria-selected="false" aria-controls="player-pane" tabindex="-1">Плеер</button>
+  </nav>
+  <section id="profile-pane" role="tabpanel" aria-labelledby="profile-tab">
+    <p id="provider"></p>
+    <div class="commands">
+      <button data-page="start.html">Страница Hutr</button>
+      <a class="diagnose" href="diagnostics.html" target="_blank" rel="noopener">Диагностика</a>
+      <a class="diagnose" href="requests.html" target="_blank" rel="noopener">HTTP-запросы</a>
+      <details>
+        <summary>Настройки Chromium</summary>
+        <button data-page="chrome://downloads/">Загрузки профиля</button>
+        <button data-page="chrome://settings/content/camera">Доступ к камере</button>
+        <button data-page="chrome://settings/content/microphone">Доступ к микрофону</button>
+        <button data-page="chrome://settings/content/all">Данные и разрешения сайтов</button>
+      </details>
+    </div>
+  </section>
+  <section id="player-pane" role="tabpanel" aria-labelledby="player-tab" hidden>
+    <div class="transport">
+      <video id="video-player" hidden playsinline></video>
+      <audio id="audio-player" hidden></audio>
+      <div id="screen">
+        <div id="cover" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
+        </div>
+        <div class="now-playing">
+          <bdi id="file-name">Выберите файл</bdi>
+          <div id="playback-state" role="status">Видео или звук</div>
+        </div>
+        <div class="sound-level">
+          <button id="mute" aria-label="Выключить звук" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg></button>
+          <input id="volume" type="range" value="0.7" min="0" max="1" step="0.01" aria-label="Громкость">
+        </div>
+      </div>
+      <div class="track-buttons">
+        <button id="repeat" disabled aria-label="Повтор" title="Повтор" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m16 2 4 4-4 4M20 6H7a4 4 0 0 0-4 4v1m5 11-4-4 4-4m-4 4h13a4 4 0 0 0 4-4v-1"/></svg></button>
+        <button id="backward" disabled aria-label="Назад на 5 секунд" title="Назад на 5 секунд"><svg viewBox="0 0 24 24"><path d="M3 3v6h6M3.5 9A9 9 0 1 1 3 15"/><path d="M14 8.5h-4v3.6h2a2.1 2.1 0 1 1-2 3.3"/></svg></button>
+        <button id="play" disabled aria-label="Воспроизвести"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8Z"/></svg></button>
+        <button id="forward" disabled aria-label="Вперёд на 5 секунд" title="Вперёд на 5 секунд"><svg viewBox="0 0 24 24"><path d="M21 3v6h-6M20.5 9A9 9 0 1 0 21 15"/><path d="M14 8.5h-4v3.6h2a2.1 2.1 0 1 1-2 3.3"/></svg></button>
+        <a class="full-player" href="media.html" target="_blank" rel="noopener" aria-label="Открыть полный плеер"><svg viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7"/></svg></a>
+      </div>
+      <div class="time">
+        <span id="elapsed">0:00</span>
+        <div class="waveform" hidden>
+          <canvas aria-hidden="true"></canvas>
+          <input type="range" min="0" step="0.01" value="0" aria-label="Позиция на звуковой волне">
+        </div>
+        <input id="seek" type="range" value="0" min="0" max="1" step="0.05" disabled aria-label="Позиция">
+        <span id="duration">0:00</span>
+      </div>
+    </div>
+    <div class="media-picks">
+      <div>
+        <button data-file="video"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="14" rx="3"/><path d="m16 10 5-3v10l-5-3"/></svg><span>Видео</span></button>
+        <button id="remove-video" hidden aria-label="Убрать видео"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+      </div>
+      <div>
+        <button data-file="audio"><svg viewBox="0 0 24 24"><path d="M9 17V5l12-2v12"/><ellipse cx="6" cy="17" rx="3" ry="3"/><ellipse cx="18" cy="15" rx="3" ry="3"/></svg><span>Звук</span></button>
+        <button id="remove-audio" hidden aria-label="Убрать звук"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+      </div>
+      <input hidden id="video-file" type="file" accept="video/*,.mov,.mp4,.webm">
+      <input hidden id="audio-file" type="file" accept="audio/*,video/*,.m4a,.mp3,.mov,.mp4">
+    </div>
+    <details class="library-drawer">
+      <summary>Медиатека профиля <span id="library-count"></span></summary>
+      <div id="media-library" hidden></div>
+    </details>
+    <p id="library-message" role="status"></p>
+  </section>
+  <p id="error" role="alert" hidden></p>
+</body>
+</html>
