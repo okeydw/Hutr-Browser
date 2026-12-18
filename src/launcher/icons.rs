@@ -154,7 +154,7 @@ pub(super) fn button(ui: &mut Ui, p: Palette, icon: Icon) -> Response {
 pub(super) fn section(
     ui: &mut Ui,
     p: Palette,
-    index: usize,
+    icon: Option<u32>,
     label: &str,
     selected: bool,
 ) -> Response {
@@ -173,12 +173,12 @@ pub(super) fn section(
         painter.rect_stroke(rect, 8, Stroke::new(1_f32, p.accent), StrokeKind::Inside);
     }
     let c = rect.left_center() + vec2(21., 0.);
-    if index == 5 {
+    if let Some(code) = icon {
+        glyph(ui, c, code, 20., ink);
+    } else {
         for side in [-1., 1.] {
             painter.arrow(c + vec2(-7., -4.) * side, vec2(14., 0.) * side, Stroke::new(1.7_f32, ink));
         }
-    } else {
-        glyph(ui, c, [0xe299, 0xe15b, 0xe120, 0xe205, 0xe246][index], 20., ink);
     }
     painter.text(
         rect.left_center() + vec2(40., 0.),

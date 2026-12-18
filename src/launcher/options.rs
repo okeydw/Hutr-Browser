@@ -1,5 +1,6 @@
 use super::views::{entries, name};
 use super::*;
+use rand;
 use serde_json::json;
 
 pub(super) fn choices(
@@ -142,11 +143,7 @@ fn site_preferences(ui: &mut Ui, p: Palette, data: &mut Value) {
         controls::select("privacy-language")
             .width(246.)
             .selected_text(selected)
-            .show_ui(ui, |ui| {
-                for (code, label) in languages {
-                    controls::option(ui, &mut language, code, label);
-                }
-            });
+            .show_ui(ui, |ui| visual_choices::languages(ui, p, &mut language, &languages));
     });
     if language != current {
         data["preferredLanguage"] = json!(language);
@@ -279,7 +276,7 @@ fn privacy(ui: &mut Ui, p: Palette, data: &mut Value) {
     }
 }
 
-pub(super) fn content(ui: &mut Ui, p: Palette, custom: &mut Value, base: &Value, isolated: bool) {
+pub(super) fn content(ui: &mut Ui, p: Palette, custom: &mut Value, base: &Value) {
     let key = "blockedResources";
     let inherited = custom[key].is_null();
     let mut list = if inherited { &base[key] } else { &custom[key] }
@@ -302,9 +299,6 @@ pub(super) fn content(ui: &mut Ui, p: Palette, custom: &mut Value, base: &Value,
             custom[key] = Value::Null;
         }
     });
-    if isolated {
-        ui.colored_label(p.muted, "В изолированной среде сеть отключена.");
-    }
     ui.horizontal_wrapped(|ui| {
         for (resource, label) in [
             ("image", "Изображения"),
@@ -315,7 +309,7 @@ pub(super) fn content(ui: &mut Ui, p: Palette, custom: &mut Value, base: &Value,
             let value = json!(resource);
             let mut active = list.contains(&value);
             if ui
-                .add_enabled(!isolated || active, Checkbox::new(&mut active, label))
+                .add(Checkbox::new(&mut active, label))
                 .changed()
             {
                 if active {
@@ -332,28 +326,203 @@ pub(super) fn content(ui: &mut Ui, p: Palette, custom: &mut Value, base: &Value,
 }
 
 fn chromium(ui: &mut Ui, p: Palette, data: &mut Value) {
-    ui.strong("Оформление сайтов");
-    ui.horizontal_wrapped(|ui| {
-        for (value, label) in [
-            (Value::Null, "Системная тема"),
-            (json!("light"), "Светлая"),
-            (json!("dark"), "Тёмная"),
-        ] {
-            controls::segment(ui, &mut data["colorScheme"], value, label);
-        }
-    });
-    toggle(ui, data, "reducedMotion", "Уменьшить движение и анимацию");
-    toggle(
-        ui,
-        data,
-        "forcedColors",
-        "Использовать принудительные цвета",
-    );
-    ui.separator();
+    let themes = [
+        (None, "Как в системе"),
+        (Some("light"), "Светлая"),
+        (Some("dark"), "Тёмная"),
+    ];
+    let current = data["colorScheme"].as_str();
+    let mut selected = current;
+    let label = themes
+        .iter()
+        .find(|(value, _)| *value == current)
+        .map_or(themes[0].1, |item| item.1);
+    controls::caption(ui, "Тема сайтов");
+    controls::select("chromium-site-theme")
+        .width(ui.available_width())
+        .selected_text(label)
+        .show_ui(ui, |ui| {
+            for (value, title) in themes {
+                controls::option(ui, &mut selected, value, title);
+            }
+        });
+    if selected != current {
+        data["colorScheme"] = json!(selected);
+    }
     ui.colored_label(
         p.muted,
-        "Разрешения для отдельных сайтов доступны в меню Hutr внутри профиля.",
+        "Тема применяется к сайтам, которые поддерживают её выбор.",
     );
+    ui.separator();
+    toggle(ui, data, "reducedMotion", "Сократить анимацию");
+    toggle(ui, data, "forcedColors", "Использовать принудительные цвета");
+}
+
+fn numeric_field(ui: &mut Ui, p: Palette, data: &mut Value, key: &str, label: &str, example: &str) -> bool {
+    controls::caption(ui, label);
+    let mut text = data[key].as_u64().map(|v| v.to_string()).unwrap_or_default();
+    let response = ui
+        .add(controls::Field::new(
+            TextEdit::singleline(&mut text)
+                .desired_width(f32::INFINITY)
+                .hint_text(theme::hint(p, example)),
+        ));
+    if response.changed() {
+        if let Ok(value) = text.parse::<u64>() {
+            data[key] = json!(value);
+            return true;
+        } else if text.is_empty() {
+            data[key] = Value::Null;
+            return true;
+        }
+    }
+    false
+}
+
+fn emulation(ui: &mut Ui, p: Palette, data: &mut Value) {
+    ui.heading("Эмуляция окружения");
+    ui.add_space(8.);
+
+    controls::caption(ui, "Операционная система");
+    ui.horizontal_wrapped(|ui| {
+        let os_options = [("", "Как в Chromium"), ("windows", "Windows"), ("macos", "macOS"), ("linux", "Linux")];
+        let current = data["operatingSystem"].as_str().unwrap_or_default();
+        let mut selected = current;
+        let label = os_options.iter().find(|(value, _)| *value == current).map_or(os_options[0].1, |(_, label)| *label);
+        controls::select("os-picker")
+            .width(200.)
+            .selected_text(label)
+            .show_ui(ui, |ui| {
+                for (value, label) in os_options {
+                    controls::option(ui, &mut selected, value, label);
+                }
+            });
+        if selected != current {
+            data["operatingSystem"] = json!((!selected.is_empty()).then_some(selected));
+        }
+        if ui.neon_button("Случайное железо").clicked() {
+            let hw = [
+                json!({"cpuArchitecture": "x86_64", "cpuCores": 4, "ramGb": 8, "gpuVendor": "Intel", "gpuRenderer": "UHD Graphics 630", "deviceName": "DESKTOP-INTEL-01", "hardwareConcurrency": 4}),
+                json!({"cpuArchitecture": "x86_64", "cpuCores": 8, "ramGb": 16, "gpuVendor": "NVIDIA", "gpuRenderer": "GeForce RTX 3060", "deviceName": "DESKTOP-GAMER", "hardwareConcurrency": 8}),
+                json!({"cpuArchitecture": "x86_64", "cpuCores": 6, "ramGb": 16, "gpuVendor": "AMD", "gpuRenderer": "Radeon RX 580", "deviceName": "WORKSTATION-X", "hardwareConcurrency": 6}),
+            ];
+            let choice = &hw[rand::random::<usize>() % hw.len()];
+            for (k, v) in choice.as_object().unwrap() { data[k] = v.clone(); }
+            data["deviceMemory"] = Value::Null;
+        }
+    });
+
+    ui.add_space(12.);
+    ui.separator();
+    ui.add_space(12.);
+
+    ui.strong("Геолокация");
+    coordinates(ui, p, data);
+    ui.separator();
+
+    ui.strong("Аппаратные параметры");
+    field(ui, p, data, "cpuArchitecture", "Архитектура CPU", "x86_64");
+    if numeric_field(ui, p, data, "cpuCores", "Количество ядер", "8") {
+        data["hardwareConcurrency"] = Value::Null;
+    }
+    if numeric_field(ui, p, data, "ramGb", "Оперативная память (ГБ)", "16") {
+        data["deviceMemory"] = Value::Null;
+    }
+    ui.colored_label(p.muted, "Сайты получают округлённый объём памяти браузера.");
+    field(ui, p, data, "deviceName", "Имя устройства", "DESKTOP-HUTR");
+
+    ui.add_space(12.);
+    ui.strong("Графический ускоритель");
+    field(ui, p, data, "gpuVendor", "Производитель GPU", "NVIDIA");
+    field(ui, p, data, "gpuRenderer", "Модель GPU", "GeForce RTX 3060");
+    field(ui, p, data, "gpuDriver", "Версия драйвера", "531.18");
+
+    ui.add_space(12.);
+    ui.separator();
+    ui.add_space(12.);
+
+    ui.strong("Идентификация");
+    field(ui, p, data, "userAgent", "User-Agent", "Mozilla/5.0...");
+    ui.colored_label(p.muted, "Свой User-Agent заменяет строку, которую Hutr подбирает для выбранной ОС.");
+    field(ui, p, data, "macAddress", "MAC-адрес", "00:1A:2B:3C:4D:5E");
+    ui.colored_label(p.muted, "Версия драйвера, имя устройства и MAC-адрес сохраняются как сведения профиля.");
+
+    ui.add_space(12.);
+    ui.strong("Виртуальные медиа-потоки");
+    field(ui, p, data, "cameraFile", "Видео-файл (.y4m)", "camera.y4m");
+    field(ui, p, data, "microphoneFile", "Аудио-файл (.wav)", "mic.wav");
+
+    ui.add_space(12.);
+    ui.strong("Дополнительно");
+    toggle(ui, data, "disableWebgl", "Отключить WebGL");
+    toggle(ui, data, "disableWebgpu", "Отключить WebGPU");
+}
+
+fn coordinates(ui: &mut Ui, p: Palette, data: &mut Value) {
+    let mut enabled = data["coordinates"].is_array();
+    if controls::check(ui, &mut enabled, "Подменять координаты").changed() {
+        if enabled {
+            data["coordinates"] = json!(["", ""]);
+        } else {
+            data["coordinates"] = Value::Null;
+            data["geolocationOptions"] = json!(crate::model::GeolocationOptions::default());
+        }
+    }
+    if enabled {
+        ui.horizontal_wrapped(|ui| {
+            for (index, label, hint) in [(0, "Широта", "55.7558"), (1, "Долгота", "37.6173")] {
+                controls::caption(ui, label);
+                let coordinate = &data["coordinates"][index];
+                let mut text = coordinate.as_str().map(str::to_owned)
+                    .or_else(|| coordinate.as_f64().map(|value| value.to_string())).unwrap_or_default();
+                if ui.add(controls::Field::new(TextEdit::singleline(&mut text).desired_width(110.)
+                    .hint_text(theme::hint(p, hint)))).changed() {
+                    data["coordinates"][index] = json!(text);
+                }
+            }
+        });
+        ui.colored_label(p.muted, "Широта от −90 до 90, долгота от −180 до 180.");
+        geo_sites(ui, p, data, "geolocationOrigins", "Разрешить геолокацию для сайтов", "https://browserleaks.com");
+        ui.colored_label(p.muted, "По одному адресу на строку. Сайты из списка сразу получают заданные координаты после перезапуска профиля.");
+    }
+    geo_sites(ui, p, data, "geolocationDeniedOrigins", "Запретить геолокацию для сайтов", "https://example.org");
+}
+
+fn geo_sites(ui: &mut Ui, p: Palette, data: &mut Value, key: &str, label: &str, hint: &str) {
+    controls::caption(ui, label);
+    let mut text = data[key].as_str().map(str::to_owned).unwrap_or_else(|| {
+        data[key].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")
+    });
+    if ui.add(controls::Field::new(TextEdit::multiline(&mut text).desired_rows(2).desired_width(f32::INFINITY)
+        .hint_text(theme::hint(p, hint)))).changed() {
+        data[key] = json!(text);
+    }
+}
+
+pub(super) fn normalize_emulation(data: &mut Value) -> Result<()> {
+    if let Some(pair) = data["coordinates"].as_array() {
+        let coordinate = |index: usize, label: &str| {
+            pair.get(index).and_then(|value| value.as_f64().or_else(|| value.as_str()?.trim().replace(',', ".").parse().ok()))
+                .filter(|value| value.is_finite()).ok_or_else(|| anyhow::anyhow!("Введите число в поле «{label}»"))
+        };
+        let pair = [coordinate(0, "Широта")?, coordinate(1, "Долгота")?];
+        data["coordinates"] = json!(pair);
+    }
+    for key in ["geolocationOrigins", "geolocationDeniedOrigins"] {
+        if let Some(text) = data[key].as_str() {
+            let mut origins = Vec::new();
+            for address in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+                let url = crate::model::web_url(address).map_err(|_| anyhow::anyhow!("Некорректный адрес геолокации «{address}»"))?;
+                let origin = url.origin().ascii_serialization();
+                if !origins.contains(&origin) { origins.push(origin); }
+            }
+            data[key] = json!(origins);
+        }
+    }
+    for key in ["userAgent", "cameraFile", "microphoneFile", "cpuArchitecture", "deviceName", "gpuVendor", "gpuRenderer", "gpuDriver", "macAddress"] {
+        if data[key].as_str().is_some_and(|text| text.trim().is_empty()) { data[key] = Value::Null; }
+    }
+    Ok(())
 }
 
 fn scripts(ui: &mut Ui, p: Palette, ids: &mut Value, config: &Value) {
@@ -408,12 +577,14 @@ pub(super) fn section(
     let key = match index {
         1 => "privacy",
         2 => "emulation",
-        _ => "scriptIds",
+        3 => "scriptIds",
+        _ => "emulation",
     };
     let default = match index {
         1 => json!(crate::model::Privacy::default()),
         2 => json!(crate::model::Emulation::default()),
-        _ => json!([]),
+        3 => json!([]),
+        _ => json!(crate::model::Emulation::default()),
     };
     let from_preset = !base[key].is_null();
     let fallback = if from_preset { &base[key] } else { &default };
@@ -445,10 +616,15 @@ pub(super) fn section(
         }
     });
     ui.separator();
+    if index == 6 {
+        region::profile_settings(ui, p, &mut draft);
+        ui.separator();
+    }
     match index {
         1 => privacy(ui, p, &mut draft),
         2 => chromium(ui, p, &mut draft),
-        _ => scripts(ui, p, &mut draft, config),
+        3 => scripts(ui, p, &mut draft, config),
+        _ => emulation(ui, p, &mut draft),
     }
     if reset {
         custom[key] = Value::Null;

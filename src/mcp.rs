@@ -4,6 +4,18 @@ use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
 
+pub(crate) mod actions;
+mod share;
+pub(crate) use share::Share;
+
+#[derive(Clone)]
+pub(crate) struct Tab {
+    pub instance: uuid::Uuid,
+    pub target: String,
+    pub origin: String,
+    pub title: String,
+}
+
 const LIMIT: u64 = 65536;
 
 pub fn config(data: &Path) -> Result<String> {
@@ -21,7 +33,7 @@ fn profiles(data: &Path, offset: u32) -> Result<Value> {
       FROM settings s,json_each(s.json,'$.profiles') p JOIN workspace_options w ON p.key=w.id
       LEFT JOIN profile_usage u ON u.id=w.id
       WHERE s.id=1 AND json_extract(w.json,'$.mcp')=1
-      AND COALESCE(json_extract(p.value,'$.settings.runtime'),'local')='local'
+      AND COALESCE(json_extract(p.value,'$.settings.runtime'),'local') IN ('local','isolated')
       AND NOT EXISTS(SELECT 1 FROM json_each(s.json,'$.archivedAt') a WHERE a.key=w.id)
       ORDER BY u.last_launch DESC,w.id LIMIT 51 OFFSET ?1",
     )?;
@@ -40,6 +52,11 @@ fn profiles(data: &Path, offset: u32) -> Result<Value> {
 }
 
 fn respond(data: &Path, req: &Value, ready: &mut bool) -> Option<Value> {
+    let address = std::env::var(share::SESSION).ok();
+    respond_for(data, req, ready, address.as_deref())
+}
+
+fn respond_for(data: &Path, req: &Value, ready: &mut bool, address: Option<&str>) -> Option<Value> {
     let id = &req["id"];
     let error = |code: i32, message: &str| {
         Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))
@@ -62,12 +79,21 @@ fn respond(data: &Path, req: &Value, ready: &mut bool) -> Option<Value> {
         }
         "ping" => json!({}),
         _ if !*ready => return error(-32002, "Initialize first"),
-        "tools/list" => json!({"tools":[
+        "tools/list" => {
+            let mut list = json!({"tools":[
             {"name":"list_profiles","description":"List local profiles explicitly shared in Hutr, 50 per page. Includes name, ID, last launch.",
              "inputSchema":{"type":"object","properties":{"offset":{"type":"integer","minimum":0}},"additionalProperties":false},"annotations":{"readOnlyHint":true}},
             {"name":"runtime_status","description":"Hutr build and bundled Chromium target version",
              "inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true}}
-        ]}),
+            ]});
+            if address.is_some() {
+                list["tools"]
+                    .as_array_mut()
+                    .unwrap()
+                    .extend(actions::tools());
+            }
+            list
+        }
         "tools/call" => {
             let args = &params["arguments"];
             if !args.is_null() && !args.is_object() {
@@ -97,6 +123,14 @@ fn respond(data: &Path, req: &Value, ready: &mut bool) -> Option<Value> {
                     let meta: Value =
                         serde_json::from_str(include_str!("../packaging/chromium.json")).ok()?;
                     json!({"version":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,"targetChromium":meta["version"]})
+                }
+                Some(name) if name.starts_with("browser_") && address.is_some() => {
+                    let request = json!({"name":name,"arguments":args.as_object().cloned().unwrap_or_default()});
+                    if actions::parse(&request).is_err() {
+                        return error(-32602, "Invalid browser tool or arguments");
+                    }
+                    let result = share::call(address.unwrap(), &request);
+                    return Some(json!({"jsonrpc":"2.0","id":id,"result":result}));
                 }
                 _ => return error(-32602, "Unknown tool or arguments"),
             };

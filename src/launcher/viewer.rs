@@ -89,7 +89,7 @@ impl Windows {
             sessions[id.to_string()]["instanceId"] == window.instance.to_string()
         });
         for (id, session) in views::entries(sessions) {
-            if session["isolatedWindow"] != true {
+            if session["isolatedWindow"] != true || session["isolatedChromium"] == true {
                 continue;
             }
             let Some(instance) = session["instanceId"]
@@ -107,7 +107,8 @@ impl Windows {
             };
             let key = ViewportId::from_hash_of(instance);
             let name = views::name(&state["config"]["profiles"][id.to_string()]);
-            let title = format!("{name} · Hutr · Офлайн");
+            let route = if session["isolatedInternet"] == true { "Интернет" } else { "Офлайн" };
+            let title = format!("{name} · Hutr · {route}");
             let mut closed = false;
             ctx.show_viewport_immediate(
                 key,
@@ -308,6 +309,14 @@ impl View {
                 p.accent,
                 if readonly {
                     "Selenium · просмотр"
+                } else if session["isolatedInternet"] == true {
+                    match session["route"].as_str() {
+                        Some("ready") => "Прокси",
+                        Some("waiting_proxy") => "Ожидание прокси",
+                        Some("tunnel") => "VPN",
+                        Some("tunnel_down") => "VPN отключён",
+                        _ => "Интернет · напрямую",
+                    }
                 } else {
                     "Офлайн"
                 },

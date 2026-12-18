@@ -51,10 +51,7 @@ impl Panel {
             }
         };
         let config = &state["config"];
-        let profiles: Vec<_> = views::entries(&config["profiles"])
-            .into_iter()
-            .filter(|(_, item)| item["settings"]["runtime"] != "isolated")
-            .collect();
+        let profiles = views::entries(&config["profiles"]);
         if self
             .profile
             .is_none_or(|key| !profiles.iter().any(|(id, _)| *id == key))
@@ -90,7 +87,7 @@ impl Panel {
             controls::caption(ui,"Включить для профиля");
             let label=|id:Uuid|format!("{}  ·  {}",views::name(&config["profiles"][id.to_string()]),&id.to_string()[..8]);
             controls::select("extension-profile").width(ui.available_width())
-                .selected_text(self.profile.map(label).unwrap_or_else(||"Создайте локальный профиль".into())).show_ui(ui,|ui|{
+                .selected_text(self.profile.map(label).unwrap_or_else(||"Создайте профиль".into())).show_ui(ui,|ui|{
                     for (id,_) in &profiles {
                         controls::option(ui,&mut self.profile,Some(*id),label(*id));
                     }

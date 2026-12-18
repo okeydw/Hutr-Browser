@@ -36,10 +36,38 @@ function mediaLink() {
     });
 }
 
+function showProfileClock(clock) {
+    const element = document.getElementById('profile-clock');
+    if (!element || !clock) return;
+    let formatter;
+    try {
+        formatter = new Intl.DateTimeFormat(clock.twelve ? 'en-US' : 'ru-RU', {
+            timeZone: clock.zone || undefined, hour: '2-digit', minute: '2-digit',
+            hourCycle: clock.twelve ? 'h12' : 'h23', timeZoneName: 'shortOffset'
+        });
+    } catch {
+        return;
+    }
+    const label = clock.city || clock.zone || 'Системное время';
+    element.title = formatter.resolvedOptions().timeZone;
+    let timer;
+    function tick() {
+        clearTimeout(timer);
+        const now = new Date();
+        element.dateTime = now.toISOString();
+        element.textContent = label + ' · ' + formatter.format(now);
+        element.hidden = false;
+        if (!document.hidden) timer = setTimeout(tick, 60000 - now.getTime() % 60000);
+    }
+    document.addEventListener('visibilitychange', tick);
+    tick();
+}
+
 async function initialize() {
     const response = await fetch(chrome.runtime.getURL('profile.json'), {cache:'no-store'});
     if (!response.ok) throw new Error();
-    const {profile, provider, template, bookmarks} = await response.json();
+    const {profile, provider, template, bookmarks, clock} = await response.json();
+    showProfileClock(clock);
     const links = document.getElementById('bookmarks');
     if (links && Array.isArray(bookmarks)) {
         for (const item of bookmarks) {
@@ -81,5 +109,33 @@ async function initialize() {
     }
 }
 
+async function groupAgentTabs() {
+    const status = document.getElementById('agent-group-status');
+    const title = document.getElementById('agent-group-title').value.trim() || 'Hutr MCP';
+    try {
+        if (!await chrome.permissions.request({permissions:['tabGroups']})) {
+            status.textContent = 'Для группировки нужно разрешение Chromium.';
+            return;
+        }
+        const selected = await chrome.tabs.query({highlighted:true, currentWindow:true});
+        if (!selected.length || selected.some(t => t.pinned || t.groupId !== -1)) {
+            status.textContent = 'Выделите незакреплённые вкладки вне групп.';
+            return;
+        }
+        const groups = await chrome.tabGroups.query({windowId:selected[0].windowId, title});
+        if (groups.length > 1) {
+            status.textContent = 'Есть несколько групп с этим именем. Укажите другое.';
+            return;
+        }
+        const tabIds = selected.map(t => t.id);
+        const id = await chrome.tabs.group(groups.length ? {groupId:groups[0].id, tabIds} : {tabIds});
+        if (!groups.length) await chrome.tabGroups.update(id, {title, color:'purple', collapsed:false});
+        status.textContent = title + ' · Добавлено вкладок ' + tabIds.length;
+    } catch {
+        status.textContent = 'Не удалось создать группу. Проверьте выделение вкладок.';
+    }
+}
+
+document.getElementById('agent-group')?.addEventListener('click', groupAgentTabs);
 mediaLink();
 initialize().catch(() => showError('Не удалось прочитать параметры профиля.'));

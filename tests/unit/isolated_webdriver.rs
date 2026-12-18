@@ -58,6 +58,7 @@ impl HttpTest {
         ensure!(denied.status() == StatusCode::UNAUTHORIZED, "Missing token was accepted");
         let local = self.profile("local").await?;
         let isolated = self.profile("isolated").await?;
+        eprintln!("Disposable profile {isolated}");
         let host_session = format!("/webdriver/session/{}", self.open(&local).await?);
         let guest_session = format!("/webdriver/session/{}", self.open(&isolated).await?);
         let sessions = self.rpc(json!({"method":"state"})).await?["sessions"].clone();
@@ -85,12 +86,14 @@ impl HttpTest {
 }
 
 #[tokio::test]
-#[ignore = "requires Windows Chrome and the prepared private Hutr-Build runtime"]
+#[ignore = "requires Windows Chromium and Hutr-Runtime or a configured Hutr-Build fixture"]
 async fn isolated_profile_over_windows_webdriver() -> Result<()> {
     let data = tempfile::tempdir()?;
     let chrome = std::env::var_os("HUTR_CHROMIUM").context("Set HUTR_CHROMIUM to the Windows Chrome executable")?;
     let mut manager = Manager::open(data.path().into(), Some(chrome.into()), true, 2)?;
-    Arc::get_mut(&mut manager).context("Manager already shared")?.isolated_launcher = Some(build_distro_launcher);
+    if std::env::var_os("HUTR_TEST_LAUNCHER").is_some() {
+        Arc::get_mut(&mut manager).context("Manager already shared")?.isolated_launcher = Some(build_distro_launcher);
+    }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let host = listener.local_addr()?.to_string();
     let test = HttpTest { http: Client::builder().no_proxy().timeout(Duration::from_secs(120)).build()?,

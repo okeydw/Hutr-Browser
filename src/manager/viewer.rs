@@ -13,6 +13,7 @@ impl Manager {
         ensure!(
             session.instance_id == instance
                 && session.isolated_window
+                && !session.settings.isolated_chromium
                 && session.settings.runtime == ProfileRuntime::Isolated,
             "Окно этого запуска недоступно"
         );

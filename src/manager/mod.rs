@@ -10,6 +10,7 @@ mod startup;
 pub(crate) mod startup_template;
 pub(crate) mod viewer;
 
+mod copilot;
 use crate::{
     engine::Browser,
     model::{Binding, Config, Probe, Profile, ProfileRuntime, ProfileSettings, Proxy, ProxyGroup, Scenario, Step, StepAction, UserScript},
@@ -72,6 +73,7 @@ impl Chromium {
 }
 
 pub struct Manager {
+    pub(crate) vault_requests: crate::vault::bridge::Hub,
     pub store: Store,
     pub events: broadcast::Sender<Value>,
     secrets: Secrets,
@@ -102,6 +104,7 @@ impl Drop for CheckGuard<'_> {
 }
 
 struct Session {
+    vault_bridge: Mutex<Option<crate::vault::bridge::Bridge>>,
     opened_at: Instant,
     instance_id: Uuid,
     manual_window: bool,
@@ -116,6 +119,12 @@ struct Session {
     operation: Arc<AsyncMutex<()>>,
     slot: Mutex<Option<OwnedSemaphorePermit>>,
     tab_updates: Mutex<watch::Receiver<()>>,
+}
+
+impl Session {
+    fn interactive_window(&self) -> bool {
+        self.webdriver_id.is_none() && (self.manual_window || self.isolated_window && self.settings.isolated_chromium)
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -180,6 +189,7 @@ impl Manager {
         journal.recover(&store, &data, now())?;
         Ok(Arc::new(Self {
             store, events, secrets: Secrets::new(), launcher_enabled,
+            vault_requests: Default::default(),
             chromium: chromium.into(), data, headless, sessions: Mutex::new(HashMap::new()), starts: Mutex::new(HashMap::new()),
             closing: Default::default(), active_starts: Default::default(),
             #[cfg(test)]
@@ -216,8 +226,12 @@ impl Manager {
             (*id, json!({
                 "instanceId":session.instance_id,"webdriver":session.webdriver_id.is_some(),
                 "isolatedWindow":session.isolated_window,
-                "canDiagnose":session.manual_window,"canShowWindow":session.manual_window,"tabs":session.browser.tabs(),"runtime":session.settings.runtime,"activeProxy":active.filter(|_| session.tunnel.is_none()),"generation":session.gateway.as_deref().map(Gateway::generation),
-                "route": if session.tunnel.is_some() { if active.is_some() {"tunnel"} else {"tunnel_down"} } else if session.settings.runtime == ProfileRuntime::Isolated {"offline"} else if session.gateway.is_none() {"direct"} else if active.is_some() {"ready"} else {"waiting_proxy"},
+                "isolatedChromium":session.isolated_window && session.settings.isolated_chromium,
+                "isolatedInternet":session.settings.isolated_internet,
+                "isolatedGpu":session.isolated_window && session.settings.isolated_gpu,
+                "isolatedNested":session.isolated_window && session.settings.isolated_nested,
+                "canDiagnose":session.interactive_window(),"canShowWindow":session.manual_window,"tabs":session.browser.tabs(),"runtime":session.settings.runtime,"activeProxy":active.filter(|_| session.tunnel.is_none()),"generation":session.gateway.as_deref().map(Gateway::generation),
+                "route": if session.tunnel.is_some() { if active.is_some() {"tunnel"} else {"tunnel_down"} } else if session.settings.runtime == ProfileRuntime::Isolated && !session.settings.isolated_internet {"offline"} else if session.gateway.is_none() {"direct"} else if active.is_some() {"ready"} else {"waiting_proxy"},
                 "emulationErrors":session.browser.errors()
             }))
         }).collect();

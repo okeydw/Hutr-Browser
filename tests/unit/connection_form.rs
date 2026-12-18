@@ -12,6 +12,7 @@ fn vpn_key_changes_without_exposing_old_key_or_rebinding() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let manager = Manager::open(dir.path().into(), None, true, 1)?;
     let mut add = Record::new(Kind::Tunnel, None, &Value::Null);
+    add.connection.persist = Some(false);
     add.data["host"] = json!("localhost");
     add.data["name"] = json!("Тест VPN");
     assert!(add.task(false).is_err());
@@ -63,6 +64,10 @@ fn vpn_key_changes_without_exposing_old_key_or_rebinding() -> Result<()> {
     assert!(again.connection.missing);
     assert!(again.task(false).is_err());
     again.connection.secret = Uuid::new_v4().to_string();
+    let Rpc::Save { value, id: restored, .. } = again.task(false)? else { panic!() };
+    assert_eq!(restored, Some(id));
+    assert_eq!(value["persist"], cfg!(any(windows, target_os = "linux")));
+    again.connection.persist = Some(false);
     assert_eq!(apply(&reopened, &again)?, id);
     assert!(reopened.state()?["missingCredentials"]["tunnels"][id.to_string()].is_null());
     reopened.remove("profile", profile)?;
@@ -164,6 +169,9 @@ async fn import_vpn_links_and_change_one_in_place() -> Result<()> {
     let id = Uuid::new_v4();
     let mut record = Record::connection_import();
     record.text=format!("vless://{id}@example.test:9443?security=tls&sni=example.test#Office%20VPN\nhy2://local%40test@example.test:444#Other");
+    let Rpc::ImportTunnels { values } = record.task(false)? else { panic!() };
+    assert!(values.iter().all(|v| v["persist"] == cfg!(any(windows, target_os = "linux"))));
+    record.connection.persist = Some(false);
     let result = dispatch(manager.clone(), record.task(false)?).await?;
     let saved = result["ids"].as_array().unwrap();
     assert_eq!(saved.len(), 2);

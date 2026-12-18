@@ -126,7 +126,9 @@ impl Manager {
         let profile = config.profiles.get(&id).context("Профиль не найден")?;
         let mut settings = ProfileSettings::resolve(profile, profile.preset_id.and_then(|preset| config.presets.get(&preset)));
         let mut local_home = None;
-        if let Some(url) = crate::homepage::Home::for_launch(&self.data, &settings, driver.is_some()) {
+        let background_guest = settings.runtime == ProfileRuntime::Isolated
+            && (self.headless || !self.launcher_enabled || matches!(mode, WindowMode::Manual(true)));
+        if let Some(url) = crate::homepage::Home::for_launch(&self.data, &settings, driver.is_some() || background_guest) {
             if url.scheme() == "file" {
                 local_home = Some(url);
             } else {
@@ -145,10 +147,35 @@ impl Manager {
         let configured = scripts.values().cloned().collect::<Vec<_>>();
         let isolated = if settings.runtime == ProfileRuntime::Isolated {
             *stage = "isolated_settings";
-            ensure!(self.headless || headless || settings.isolated_window || webdriver_id.is_some(), "Включите «С окном» в профиле или запустите в фоне");
-            validate_isolated_settings(&settings, &configured)?;
+            ensure!(self.headless || headless || settings.isolated_window || webdriver_id.is_some(), "Выберите окно Chromium или просмотр Hutr в профиле либо запустите в фоне");
+            validate_isolated_settings(&settings)?;
             *stage = "runtime";
             let mut command = self.isolated_command(id).await?;
+            if let Some(policy) = &settings.privacy {
+                if policy.disable_hardware_acceleration {
+                    settings.isolated_gpu = false;
+                }
+                for (active, key) in [
+                    (policy.hide_profile_name, "hide-name"),
+                    (policy.do_not_track, "dnt"),
+                    (policy.block_third_party_cookies, "third-party"),
+                    (policy.block_location, "location"),
+                    (policy.block_camera, "camera"),
+                    (policy.block_microphone, "microphone"),
+                    (policy.strict_referrer(), "referrer"),
+                ] {
+                    if active {
+                        command.arg("--preference").arg(key);
+                    }
+                }
+                if !policy.preferred_language.is_empty() {
+                    command.arg("--language").arg(&policy.preferred_language);
+                }
+            }
+            if let Some(options) = &settings.emulation {
+                if options.disable_webgl { command.arg("--disable-webgl"); }
+                if options.disable_webgpu { command.arg("--disable-webgpu"); }
+            }
             if let Some([width, height]) = settings.window_size {
                 command.arg("--window-size").arg(width.to_string()).arg(height.to_string());
             }
@@ -161,7 +188,11 @@ impl Manager {
         *stage = "capacity";
         let slot = self.slots.clone().try_acquire_owned().context("Достигнут лимит открытых профилей")?;
         *stage = "connection";
-        let binding = settings.proxy.clone().unwrap_or_default();
+        let binding = if isolated.is_some() && !settings.isolated_internet {
+            Binding::Direct
+        } else {
+            settings.proxy.clone().unwrap_or_default()
+        };
         let (gateway, tunnel) = match binding {
             Binding::Direct => (None, None),
             Binding::Tunnel(key) => {
@@ -174,12 +205,53 @@ impl Manager {
         let waiting = gateway.as_ref().is_some_and(|value| value.active().is_none());
         let mut startup = settings.clone();
         let isolated_window = self.launcher_enabled && settings.runtime == ProfileRuntime::Isolated && settings.isolated_window && !self.headless && !headless;
-        startup.isolated_window = isolated_window;
+        let chromium_window = isolated_window && settings.isolated_chromium;
+        startup.isolated_window = isolated_window && !chromium_window;
+        startup.isolated_chromium = false;
+        startup.isolated_gpu = false;
+        startup.isolated_nested = false;
         if waiting { startup.start_urls = None; }
         let deferred = if driver.is_some() { startup.start_urls.take() } else { None };
         *stage = "chromium";
+        let mut vault_bridge = None;
         let browser = match isolated {
-            Some(command) => Browser::start_isolated_locked(command, lock, &self.data.join("media"), &startup).await?,
+            Some(mut command) => {
+                if settings.isolated_internet && gateway.is_none() {
+                    command.arg("--internet");
+                }
+                if chromium_window {
+                    command.arg("--chromium-window");
+                    if settings.isolated_gpu {
+                        command.arg("--gpu");
+                    }
+                    if settings.isolated_nested {
+                        command.arg("--nested");
+                    }
+                }
+                *stage = "extensions";
+                let staging = tempfile::tempdir_in(&directory)?;
+                if chromium_window && webdriver_id.is_none() {
+                    vault_bridge = crate::vault::bridge::start(staging.path(), id, Some(&self.vault_requests)).await?;
+                }
+                let services = crate::isolation::relay::Services {
+                    gateway: gateway.as_ref().map(|g| g.address().port()),
+                    keeper: vault_bridge.as_ref().map(|bridge| bridge.port),
+                };
+                let bookmarks = self.store.bookmarks(Some(id))?;
+                let home = local_home.as_ref().map(|_| self.data.join("home/index.html"));
+                let bundle = {
+                    let options = settings.clone();
+                    let config = config.clone();
+                    tokio::task::spawn_blocking(move || crate::isolation::bundle::prepare(
+                        &directory, staging.path(), id, &config, &options, &configured, &bookmarks, home.as_deref()
+                    )).await??
+                };
+                if local_home.is_some() {
+                    local_home = Some(url::Url::parse("file:///home/hutr/session/home/index.html")?);
+                }
+                *stage = "chromium";
+                Browser::start_isolated_locked(command, lock, &self.data.join("media"), &startup, Some(bundle), services).await?
+            }
             None => {
                 let options = self.store.workspace(id)?;
                 let binary = match options.managed {
@@ -188,6 +260,8 @@ impl Manager {
                 };
                 let folders = (!options.shared_folders).then(||crate::workspace::root(&self.data,id));
                 crate::chromium_prefs::session_requests(&directory, &config, id)?;
+                let interactive = self.launcher_enabled && webdriver_id.is_none() && !self.headless && !headless;
+                vault_bridge = crate::vault::bridge::start(&directory, id, interactive.then_some(&self.vault_requests)).await?;
                 Browser::start_with_folders(&binary, &directory, lock, &self.data.join("media"), &startup, &configured, &extensions,
                     gateway.as_deref().map(Gateway::address), self.headless || headless,folders.as_deref(),&self.store.bookmarks(Some(id))?).await?
             }
@@ -215,7 +289,7 @@ impl Manager {
                 }
             }
         } else {
-            if settings.runtime == ProfileRuntime::Local && settings.start_urls.as_ref().is_none_or(Vec::is_empty) {
+            if (settings.runtime == ProfileRuntime::Local || chromium_window) && settings.start_urls.as_ref().is_none_or(Vec::is_empty) {
                 *stage = "start_page";
                 if let Err(error) = browser.open_start_page(local_home.as_ref()).await {
                     browser.stop().await;
@@ -227,6 +301,7 @@ impl Manager {
         let manual_window = webdriver_id.is_none() && settings.runtime == ProfileRuntime::Local && !self.headless && !headless;
         let tab_updates = Mutex::new(browser.tab_changes());
         let session = Arc::new(Session { opened_at:Instant::now(),instance_id: Uuid::new_v4(), manual_window, isolated_window, browser, settings, scripts, gateway, tunnel, webdriver_id,
+            vault_bridge: Mutex::new(vault_bridge),
             waiting_since: Mutex::new(waiting.then(Instant::now)), operation: Arc::new(AsyncMutex::new(())), tab_updates, slot: Mutex::new(Some(slot)) });
         if waiting && session.settings.start_urls.as_ref().is_some_and(|urls| !urls.is_empty()) {
             let waiting_session = Arc::downgrade(&session);
@@ -278,7 +353,7 @@ impl Manager {
     pub(crate) async fn open_session_page(&self, id: Uuid, page: crate::engine::SessionPage) -> Result<Value> {
         let _start = self.lifecycle(id).lock_owned().await;
         let session = self.session(id)?;
-        ensure!(session.manual_window, "Откройте локальный профиль с окном вручную");
+        ensure!(session.interactive_window(), "Для диагностики откройте окно Chromium вручную");
         let _operation = session.operation.try_lock().context("Профиль занят сценарием")?;
         session.browser.open_session_page(page).await?;
         Ok(Value::Null)
@@ -398,6 +473,7 @@ impl Manager {
             removed
         };
         if let Some(session) = removed {
+            session.vault_bridge.lock().unwrap().take();
             for run in self.runs.lock().unwrap().values() {
                 if run.data.lock().unwrap().profile_id == id {
                     run.control.send_replace(Control::Cancel);
@@ -433,19 +509,9 @@ impl Manager {
     }
 }
 
-fn validate_isolated_settings(settings: &ProfileSettings, scripts: &[UserScript]) -> Result<()> {
+fn validate_isolated_settings(settings: &ProfileSettings) -> Result<()> {
     settings.validate()?;
-    ensure!(settings.proxy.as_ref().is_none_or(|value| *value == Binding::Direct),
-        "Изолированный профиль пока работает без сетевого маршрута");
-    ensure!(settings.start_urls.as_ref().is_none_or(Vec::is_empty),
+    ensure!(settings.isolated_internet || settings.start_urls.as_ref().is_none_or(Vec::is_empty),
         "Изолированная сессия запускается офлайн. Для неё требуется пустой список стартовых URL");
-    ensure!(scripts.iter().all(|s| !s.enabled || s.phase == crate::model::Phase::Manual),
-        "Автоматическая загрузка расширений пока недоступна в изолированной среде");
-    ensure!(settings.blocked_resources.as_ref().is_none_or(|items| items.is_empty()),
-        "Блокировка сетевых ресурсов доступна в локальном режиме");
-    ensure!(settings.privacy.as_ref().is_none_or(|p| p.referer == crate::model::Referer::Default &&
-        !p.clean_utm && !p.clean_click_ids && !p.block_trackers && !p.has_browser_preferences()), "Настройки приватности доступны в локальном режиме");
-    ensure!(settings.emulation.as_ref().is_none_or(|e| !e.disable_webgl),
-        "Переключение WebGL пока недоступно в изолированной среде");
     Ok(())
 }

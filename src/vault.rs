@@ -1,3 +1,4 @@
+pub(crate) mod bridge;
 use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
 use keepass::{Database, DatabaseKey, db::EntryId};

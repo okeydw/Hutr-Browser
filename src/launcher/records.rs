@@ -252,9 +252,9 @@ impl Record {
         let mut record = Self::new(kind, Some(id), item);
         record.connection.missing =
             state["missingCredentials"][kind.fields().0][id.to_string()] == true;
-        record.connection.persist = state["connectionStorage"][kind.fields().0][id.to_string()]
-            .as_bool()
-            .unwrap_or(false);
+        if !record.connection.missing {
+            record.connection.persist = state["connectionStorage"][kind.fields().0][id.to_string()].as_bool();
+        }
         record
     }
 
@@ -391,10 +391,11 @@ impl Record {
                     .collect::<Vec<_>>());
             }
             Kind::Tunnel | Kind::Proxy if self.connection.import && self.id.is_none() => {
+                let persist = self.connection.remember(connection_form::Draft::vpn_import(&self.text));
                 if subscription::is_link(&self.text) {
-                    return self.subscription.import(&self.text, self.connection.persist);
+                    return self.subscription.import(&self.text, persist);
                 }
-                return Ok(connection_form::detect(&self.text, self.connection.persist)?.0);
+                return Ok(connection_form::detect(&self.text, persist)?.0);
             }
             Kind::Tunnel | Kind::Proxy => {
                 return self.connection.save(self.kind, self.id, &data);
@@ -492,6 +493,9 @@ impl Record {
                         rows,
                     );
                     {
+                        if !self.text.trim().is_empty() {
+                            self.connection.storage(ui, true, connection_form::Draft::vpn_import(&self.text));
+                        }
                         self.subscription.show(ui,p,&self.text);
                         if self.text.trim().is_empty() {
                             ui.colored_label(p.muted,"По одному подключению в строке. HTTP, HTTPS, SOCKS5, VLESS, Hysteria 2. Для адреса без протокола используется HTTP.");
@@ -521,7 +525,6 @@ impl Record {
                             }
                         }
                     }
-                    self.connection.storage(ui, true);
                     return;
                 }
             }

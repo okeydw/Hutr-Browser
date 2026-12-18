@@ -114,7 +114,7 @@ impl Row {
                         ui.ctx().copy_text(id);
                     }
                     let runtime = if self.isolated {
-                        "Изолированно · офлайн"
+                        "Изолированно"
                     } else {
                         "Локально"
                     };

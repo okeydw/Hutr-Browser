@@ -119,7 +119,7 @@ fn privacy_section_saves_rules_and_id_lists() -> Result<()> {
         policy.tracker_domains,
         ["analytics.example", "stats.example"]
     );
-    let extensions = crate::privacy::create_extensions(dir.path(), &policy, &[])?;
+    let extensions = crate::privacy::create_extensions(dir.path(), &policy, None, &[])?;
     assert_eq!(extensions.len(), 3);
     let read = |id: &str| -> Result<Value> {
         Ok(serde_json::from_slice(&std::fs::read(

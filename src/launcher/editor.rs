@@ -41,6 +41,25 @@ pub(super) fn provider_name(engine: &Value) -> &str {
         .unwrap_or("DuckDuckGo")
 }
 
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+enum ContainerDisplay {
+    Chromium,
+    Viewer,
+    Background,
+}
+
+impl ContainerDisplay {
+    fn read(value: &Value) -> Self {
+        if value["isolatedChromium"] == true {
+            Self::Chromium
+        } else if value["isolatedWindow"] == true {
+            Self::Viewer
+        } else {
+            Self::Background
+        }
+    }
+}
+
 pub(super) struct Editor {
     pub id: Option<Uuid>,
     preset: bool,
@@ -48,7 +67,11 @@ pub(super) struct Editor {
     name: String,
     parent: Option<Uuid>,
     isolated: bool,
-    isolated_window: bool,
+    display: ContainerDisplay,
+    internet: bool,
+    gpu: bool,
+    nested: bool,
+    virtual_media: bool,
     search: String,
     custom_name: String,
     template: String,
@@ -80,7 +103,11 @@ impl Editor {
             name: value["name"].as_str().unwrap_or_default().into(),
             parent: parent.or_else(|| value["presetId"].as_str()?.parse().ok()),
             isolated: options["runtime"] == "isolated",
-            isolated_window: options["isolatedWindow"] == true,
+            display: ContainerDisplay::read(options),
+            internet: options["isolatedInternet"] == true,
+            gpu: options["isolatedGpu"] == true,
+            nested: options["isolatedNested"] == true,
+            virtual_media: options["virtualMedia"] == true,
             search: search["provider"]
                 .as_str()
                 .unwrap_or(if preset { "duckduckgo" } else { "" })
@@ -129,7 +156,7 @@ impl Editor {
         super::revision(&(
             &self.name,
             self.parent,
-            (self.isolated, self.isolated_window),
+            (self.isolated, self.display, self.internet, self.gpu, self.nested, self.virtual_media),
             &self.search,
             &self.custom_name,
             &self.template,
@@ -163,10 +190,24 @@ impl Editor {
             &mut value["settings"]
         };
         options["runtime"] = json!(if self.isolated { "isolated" } else { "local" });
-        if self.isolated && self.isolated_window {
-            options["isolatedWindow"] = json!(true);
+        if !self.preset && self.virtual_media {
+            options["virtualMedia"] = json!(true);
         } else if let Some(fields) = options.as_object_mut() {
-            fields.remove("isolatedWindow");
+            fields.remove("virtualMedia");
+        }
+        let native = self.display == ContainerDisplay::Chromium;
+        for (field, enabled) in [
+            ("isolatedWindow", self.display != ContainerDisplay::Background),
+            ("isolatedChromium", native),
+            ("isolatedInternet", self.internet),
+            ("isolatedGpu", native && self.gpu),
+            ("isolatedNested", native && self.nested),
+        ] {
+            if self.isolated && enabled {
+                options[field] = json!(true);
+            } else if let Some(fields) = options.as_object_mut() {
+                fields.remove(field);
+            }
         }
         for key in [
             "privacy",
@@ -217,6 +258,9 @@ impl Editor {
         } else {
             json!(startup::parse_window(&self.dimensions)?)
         };
+        if let Some(emulation) = options.get_mut("emulation").filter(|value| value.is_object()) {
+            options::normalize_emulation(emulation)?;
+        }
         serde_json::from_value::<crate::model::ProfileSettings>(options.clone())?.validate()?;
         Ok(Rpc::Save {
             entity: self.entity(),
@@ -260,26 +304,34 @@ impl Editor {
                 }
                 return;
             }
-            if self.isolated && self.tab != 2 {
-                ui.colored_label(
-                    p.muted,
-                    "Изолированный режим работает без сети и автоматических расширений.",
-                );
-            }
             if self.tab == 1 {
                 let base = preset(self.parent);
-                ui.columns(2, |cols| {
-                    startup::window(&mut cols[0], p, &mut self.dimensions, self.system_window, base);
+                ui.horizontal_top(|ui| {
+                    let width = (ui.available_width() - if self.preset { 168. } else { 360. }).max(175.);
+                    ui.allocate_ui_with_layout(vec2(width, 0.), Layout::top_down(Align::Min), |ui| {
+                        startup::window(ui, p, &mut self.dimensions, self.system_window, base);
+                    });
+                    ui.vertical(|ui| {
+                        ui.add_space(24.);
+                        visual_choices::window_sizes(ui, p, &mut self.dimensions, &mut self.system_window);
+                    });
                     if !self.preset {
-                        cols[1].add_space(24.);
-                        controls::check(&mut cols[1], &mut self.system_window, "Системный размер")
-                            .on_hover_text("При сохранении ручной размер окна будет сброшен.");
+                        ui.vertical(|ui| {
+                            ui.add_space(24.);
+                            controls::check(ui, &mut self.system_window, "Системный размер")
+                                .on_hover_text("При сохранении ручной размер окна будет сброшен.");
+                        });
                     }
                 });
                 ui.separator();
             }
             if self.tab == 2 {
-                options::content(ui, p, &mut self.custom, preset(self.parent), self.isolated);
+                if !self.preset {
+                    controls::check(ui, &mut self.virtual_media, "Виртуальная камера и микрофон");
+                    ui.colored_label(p.muted, "Для смены файлов на лету выберите изолированный режим без стартовых файлов. После перезапуска откройте Hutr → Источники. В локальном Chromium доступны тестовые устройства. Сайт запросит разрешение.");
+                    ui.separator();
+                }
+                options::content(ui, p, &mut self.custom, preset(self.parent));
             }
             if self.tab == 1 {
                 let base = &preset(self.parent)["privacy"];
@@ -366,10 +418,24 @@ impl Editor {
                             self.open_copy(config, target);
                         }
                     } else {
-                        self.isolated = target;
+                        if self.isolated != target {
+                            self.display = if target { ContainerDisplay::Chromium } else { ContainerDisplay::Background };
+                            self.internet = false;
+                            self.gpu = false;
+                            self.nested = false;
+                            self.isolated = target;
+                        }
                     }
                 }).response.on_disabled_hover_text("Сохраните изменения перед созданием копии");
                 controls::caption(&mut cols[1], "Подключение");
+                if self.isolated {
+                    cols[1].horizontal_wrapped(|ui| {
+                        controls::segment(ui, &mut self.internet, false, "Без сети");
+                        controls::segment(ui, &mut self.internet, true, "Интернет")
+                            .on_hover_text("Выберите прямой доступ, прокси, группу или VPN для этого профиля");
+                    });
+                    if !self.internet { return; }
+                }
                 options::choices(
                     &mut cols[1],
                     &mut self.custom["proxy"],
@@ -379,13 +445,43 @@ impl Editor {
                 );
             });
             if self.isolated {
+                let proxy = if self.custom["proxy"].is_null() { &base["proxy"] } else { &self.custom["proxy"] };
+                if self.internet && !proxy.is_null() && proxy["mode"] != "direct" {
+                    ui.colored_label(p.muted, "При обрыве соединения прямой выход в интернет заблокирован.");
+                } else if self.internet {
+                    ui.colored_label(p.muted, "Прямой доступ к сайтам · IPv4 · порты 80 и 443 · без прокси и VPN");
+                }
                 ui.horizontal_wrapped(|ui| {
-                    controls::segment(ui, &mut self.isolated_window, true, "С окном");
-                    controls::segment(ui, &mut self.isolated_window, false, "В фоне");
-                    ui.colored_label(p.muted,"Офлайн · без стартовых адресов");
+                    controls::segment(ui, &mut self.display, ContainerDisplay::Chromium, "Окно Chromium")
+                        .on_hover_text("Отдельное окно Wayland. При фокусе возможен обмен через системный буфер.");
+                    controls::segment(ui, &mut self.display, ContainerDisplay::Viewer, "Просмотр Hutr")
+                        .on_hover_text("Окно Hutr с изображением вкладки и управлением мышью и клавиатурой");
+                    controls::segment(ui, &mut self.display, ContainerDisplay::Background, "В фоне");
                 });
-                if self.id.is_some_and(|id| !state["sessions"][id.to_string()].is_null()
-                    && (state["sessions"][id.to_string()]["isolatedWindow"] == true) != self.isolated_window) {
+                let privacy = if self.custom["privacy"].is_null() { &base["privacy"] } else { &self.custom["privacy"] };
+                let gpu_allowed = privacy["disableHardwareAcceleration"] != true;
+                if self.display == ContainerDisplay::Chromium {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_enabled_ui(gpu_allowed, |ui| {
+                            controls::check(ui, &mut self.gpu, "Ускорение GPU")
+                                .on_hover_text("Даёт контейнеру доступ к графическому устройству. Требуются драйверы Mesa.");
+                        });
+                        controls::check(ui, &mut self.nested, "Вложенное окно Weston")
+                            .on_hover_text("Отдельный графический сеанс внутри окна. На X11 используется автоматически.");
+                    });
+                    if !gpu_allowed {
+                        ui.colored_label(p.muted, "Аппаратное ускорение отключено в настройках приватности.");
+                    }
+                }
+                if self.id.is_some_and(|id| {
+                    let active = &state["sessions"][id.to_string()];
+                    !active.is_null() && (ContainerDisplay::read(active) != self.display
+                        || self.custom["proxy"] != self.original["settings"]["proxy"]
+                        || self.parent != self.original["presetId"].as_str().and_then(|v| v.parse().ok())
+                        || (active["isolatedInternet"] == true) != self.internet
+                        || (self.display == ContainerDisplay::Chromium
+                            && ((active["isolatedGpu"] == true) != (self.gpu && gpu_allowed) || (active["isolatedNested"] == true) != self.nested)))
+                }) {
                     ui.colored_label(p.accent, "После сохранения перезапустите профиль для смены режима.");
                 }
             }
@@ -434,6 +530,9 @@ impl Editor {
                 note.scroll_to_me(Some(Align::Center));
                 self.focus = false;
             }
+        }
+        if self.isolated && !self.internet && !self.no_pages {
+            ui.colored_label(p.muted, "Для стартовых страниц включите интернет или выберите «Без стартовых адресов».");
         }
         startup::pages(ui, p, &mut self.pages, self.no_pages, base, self.isolated);
         if self.parent.is_none() && !self.preset && overrides(&self.original["settings"]) {
@@ -561,19 +660,20 @@ impl Editor {
                     Layout::top_down(Align::Min),
                     |ui| {
                         ui.spacing_mut().item_spacing.y = 5.;
-                        for (i, label) in [
-                            "Основное",
-                            "Приватность",
-                            "Chromium",
-                            "JS-скрипты",
-                            "Организация",
-                            "Перенос",
+                        for (i, (label, icon)) in [
+                            ("Основное", Some(0xe299)),
+                            ("Приватность", Some(0xe15b)),
+                            ("Chromium", Some(0xe120)),
+                            ("JS-скрипты", Some(0xe205)),
+                            ("Организация", Some(0xe246)),
+                            ("Перенос", None),
+                            ("Эмуляция", Some(0xe0ad)),
                         ]
                         .into_iter()
                         .enumerate()
                         {
                             if i != 4 || !self.preset {
-                                if icons::section(ui, p, i, label, self.tab == i).clicked() {
+                                if icons::section(ui, p, icon, label, self.tab == i).clicked() {
                                     self.tab = i;
                                 }
                             }

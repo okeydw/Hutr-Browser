@@ -145,6 +145,11 @@ async function tests() {
       if (!response.ok) throw new Error();
       const data = await response.json();
       if (typeof data.profile !== 'string' || !data.profile.trim()) throw new Error();
+      byId('emu-cpu').textContent = data.emulation?.cpuArchitecture || '—';
+      byId('emu-cores').textContent = data.emulation?.cpuCores || '—';
+      byId('emu-ram').textContent = data.emulation?.ramGb || '—';
+      byId('emu-gpu').textContent = data.emulation?.gpuRenderer || '—';
+      byId('emu-device').textContent = data.emulation?.deviceName || '—';
       return data;
     }, data => {
       config = data;

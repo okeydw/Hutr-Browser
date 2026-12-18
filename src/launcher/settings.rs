@@ -14,7 +14,12 @@ impl Launcher {
             controls::segment(ui, &mut self.designer.tab, 5, "Движки");
             controls::segment(ui, &mut self.designer.tab, 6, "MCP");
             controls::segment(ui, &mut self.designer.tab, 7, "Пароли");
+            controls::segment(ui, &mut self.designer.tab, 8, "Изоляция");
         });
+        if self.designer.tab==8 {
+            self.system.vm.show(ui,p,&self.runtime,self.path.parent().unwrap(),&mut self.prefs.vm_directory);
+            return;
+        }
         if self.designer.tab==7 {
             self.passwords.show(ui,p,self.path.parent().unwrap(),&self.state["config"]["profiles"]);
             return;
@@ -130,7 +135,7 @@ impl StartPage {
     fn show(&mut self, ui: &mut Ui, p: Palette) {
         ui.set_width(ui.available_width());
         heading(ui, "Страница по умолчанию", 19.);
-        ui.colored_label(p.muted,"Открывается при запуске локального профиля без своих адресов и адресов пресета. Ctrl+T и Selenium сохраняют обычное поведение.");
+        ui.colored_label(p.muted,"Открывается в окне Chromium без стартовых адресов. В контейнере без сети вместо сайта откроется Hutr. Ctrl+T и Selenium сохраняют обычное поведение.");
         ui.horizontal_wrapped(|ui| {
             for (i, title) in ["Поиск Hutr", "Веб-адрес", "Свой HTML"]
                 .into_iter()

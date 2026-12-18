@@ -49,6 +49,12 @@ fn explicit_mcp_selection_and_revocation() -> Result<()> {
     manager.set_archived(vec![id], false)?;
     manager.store.set_workspace(id, &on, &off)?;
     assert_eq!(profiles(data, 0)?["profiles"], json!([]));
+    let guest = manager.save("profile", None, json!({"name":"Container","settings":{"runtime":"isolated"}}))?;
+    assert!(manager.store.set_workspace(guest,&off,&Options{shared_folders:true,..off.clone()}).is_err());
+    manager.store.set_workspace(guest,&off,&on)?;
+    assert_eq!(profiles(data, 0)?["profiles"][0]["id"],guest.to_string());
+    manager.store.set_workspace(guest,&on,&off)?;
+    assert_eq!(profiles(data, 0)?["profiles"], json!([]));
     Ok(())
 }
 

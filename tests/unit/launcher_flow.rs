@@ -798,8 +798,8 @@ fn active_section_marker_animates_between_rows() {
             |ctx| {
                 p.apply(ctx);
                 CentralPanel::default().show(ctx, |ui| {
-                    icons::section(ui, p, 0, "Основное", selected == 0);
-                    icons::section(ui, p, 1, "Приватность", selected == 1);
+                    icons::section(ui, p, Some(0xe299), "Основное", selected == 0);
+                    icons::section(ui, p, Some(0xe15b), "Приватность", selected == 1);
                 });
             },
         );
@@ -1065,6 +1065,90 @@ async fn launcher_toolbar_labels_stay_inside_buttons() -> Result<()> {
                 assert!(found, "Нет «{label}» при {width}");
             }
         }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn vm_path_is_saved_without_installing() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let manager = Manager::open(dir.path().into(), None, true, 1)?;
+    let mut panel = Panel::new(&manager, dir.path(), 1376., 824., true, Page::Settings)?;
+    theme::system_fonts(&panel.ctx);
+    panel.click("Изоляция");
+    let folder = dir.path().join("modules");
+    panel.click(folder.to_str().unwrap());
+    panel.press(Key::A, Modifiers::COMMAND);
+    let chosen = dir.path().join("Мои модули");
+    panel.draw(vec![Event::Text(chosen.to_string_lossy().into_owned())]);
+    panel.click("Сохранить путь");
+    let saved:Preferences=serde_json::from_slice(&std::fs::read(&panel.app.path)?)?;
+    assert_eq!(saved.vm_directory.as_ref(),Some(&chosen));
+    assert!(!chosen.exists());
+    panel.click("По умолчанию");
+    assert!(panel.app.prefs.vm_directory.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_profile_and_preset_in_native_editor() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let manager = Manager::open(dir.path().into(), None, true, 1)?;
+    for (page, button, collection) in [
+        (Page::Profiles, "Новый профиль", "profiles"),
+        (Page::Presets, "Новый пресет", "presets"),
+    ] {
+        let mut panel = Panel::new(&manager, dir.path(), 1200., 700., true, page)?;
+        theme::system_fonts(&panel.ctx);
+        panel.click(button);
+        panel.click("Эмуляция");
+        let output = panel.draw(vec![]);
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, Shape::Text(text) if text.galley.text() == "Операционная система")
+        }));
+        panel.click("Основное");
+        panel.click("Например, Рабочая почта");
+        panel.draw(vec![Event::Text(button.into())]);
+        panel.click("Сохранить");
+        panel.wait_saved().await;
+        assert!(manager.state()?["config"][collection]
+            .as_object()
+            .is_some_and(|items| items.values().any(|item| item["name"] == button)));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn profile_os_and_geolocation_persist_after_editing() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let manager = Manager::open(dir.path().into(), None, true, 1)?;
+    let profile = manager.save("profile", None, json!({"name":"Регион"}))?;
+    let mut panel = Panel::new(&manager, dir.path(), 1300., 930., true, Page::Profiles)?;
+    theme::system_fonts(&panel.ctx);
+    panel.click("Регион");
+    panel.click("Эмуляция");
+    panel.click("Как в Chromium");
+    panel.click("macOS");
+    panel.click("Подменять координаты");
+    panel.click("55.7558");
+    panel.draw(vec![Event::Text("-".into())]);
+    panel.draw(vec![Event::Text("35,6895".into())]);
+    panel.click("37.6173");
+    panel.draw(vec![Event::Text("139.6917".into())]);
+    panel.click("https://browserleaks.com");
+    panel.draw(vec![Event::Text("https://browserleaks.com/geo".into())]);
+    panel.click("Сохранить");
+    panel.wait_saved().await;
+    let state = manager.state()?;
+    let emulation = &state["config"]["profiles"][profile.to_string()]["settings"]["emulation"];
+    assert_eq!(emulation["operatingSystem"], "macos");
+    assert_eq!(emulation["coordinates"], json!([-35.6895, 139.6917]));
+    assert_eq!(emulation["geolocationOrigins"], json!(["https://browserleaks.com"]));
+    panel.click("Регион");
+    panel.click("Эмуляция");
+    let output = panel.draw(vec![]);
+    for label in ["macOS", "-35.6895", "139.6917"] {
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, Shape::Text(text) if text.galley.text() == label)));
     }
     Ok(())
 }
@@ -1474,13 +1558,22 @@ async fn isolated_window_setting_round_trip() -> Result<()> {
         let id = manager.save("profile", None, json!({"name":"Guest QA","settings":{"runtime":"isolated"}}))?;
         let mut panel = Panel::new(&manager, dir.path(), width, height, false, Page::Profiles)?;
         theme::system_fonts(&panel.ctx);
-        for (caption, enabled) in [("С окном",true),("В фоне",false)] {
+        for (caption, enabled, native) in [("Окно Chromium",true,true),("Просмотр Hutr",true,false),("В фоне",false,false)] {
             panel.click("Guest QA");
             panel.click(caption);
+            panel.click(if enabled { "Интернет" } else { "Без сети" });
+            if native {
+                panel.click("Ускорение GPU");
+                panel.click("Вложенное окно Weston");
+            }
             panel.click("Сохранить");
             panel.wait_saved().await;
             let stored = manager.state()?["config"]["profiles"][id.to_string()]["settings"].clone();
             assert_eq!(stored["isolatedWindow"] == true, enabled);
+            assert_eq!(stored["isolatedChromium"] == true, native);
+            assert_eq!(stored["isolatedInternet"] == true, enabled);
+            assert_eq!(stored["isolatedGpu"] == true, native);
+            assert_eq!(stored["isolatedNested"] == true, native);
         }
     }
     Ok(())

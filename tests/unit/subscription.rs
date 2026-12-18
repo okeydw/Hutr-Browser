@@ -1,5 +1,48 @@
 use super::*;
 
+#[tokio::test]
+async fn subscription_public_ip_requests() -> Result<()> {
+    for raw in [
+        "https://1.1.1.1:2096/sub/test?format=plain",
+        "https://[2606:4700:4700::1111]:2096/sub/test",
+        "https://8.8.8.8/sub/test",
+    ] {
+        assert!(is_link(raw));
+        let request = subscription_request(raw).await?.build()?;
+        assert_eq!(request.url().as_str(), raw);
+        assert_eq!(request.method(), reqwest::Method::GET);
+    }
+    let domain = address("https://example.org:2096/sub/test")?;
+    assert_eq!(domain.domain(), Some("example.org"));
+    assert_eq!(domain.port(), Some(2096));
+    Ok(())
+}
+
+#[test]
+fn subscription_rejects_non_public_hosts_and_credentials() {
+    for raw in [
+        "http://1.1.1.1:2096/sub/test",
+        "https://user:pass@1.1.1.1/sub/test",
+        "https://user@example.org/sub/test",
+        "https://localhost/sub/test",
+        "https://host.local./sub/test",
+        "https://host.localhost/sub/test",
+        "https://127.0.0.1:2096/sub/test",
+        "https://2130706433/sub/test",
+        "https://10.1.2.3/sub/test",
+        "https://192.168.1.1/sub/test",
+        "https://169.254.169.254/sub/test",
+        "https://100.64.0.1/sub/test",
+        "https://[::1]/sub/test",
+        "https://[::ffff:192.168.1.1]/sub/test",
+        "https://[fc00::1]/sub/test",
+        "https://[fe80::1]/sub/test",
+        "https://[2001:db8::1]/sub/test",
+    ] {
+        assert!(address(raw).is_err(), "{raw}");
+    }
+}
+
 #[test]
 fn subscription_encodings_selection_and_retry() -> Result<()> {
     let rows = "vless://00000000-0000-4000-8000-000000000001@first.example.org:443?security=tls#A\r\nhy2://local-test@second.example.org:443#B\nhy2://local-test@second.example.org:443#B\nother://invalid";

@@ -84,7 +84,7 @@ def sing_box(stack, binary, directory, name, config):
     return process
 
 
-def run_servers(stack, binary, directory, cert, key, servers, credentials):
+def run_servers(stack, binary, directory, cert, key, servers, credentials, target=HOST):
     ports, processes = {}, {}
     for kind in PROTOCOLS:
         ports[kind] = temporary_port(socket.SOCK_DGRAM if kind == "hysteria2" else socket.SOCK_STREAM)
@@ -94,9 +94,11 @@ def run_servers(stack, binary, directory, cert, key, servers, credentials):
                    "tls": {"enabled": True, "certificate_path": str(cert), "key_path": str(key)}}
         config = {"log": {"disabled": True}, "inbounds": [inbound],
                   "outbounds": [{"type": "direct", "tag": "fixture"}],
-                  "route": {"rules": [{"ip_cidr": [HOST + "/32"], "port": servers["direct"].server_port,
+                  "route": {"rules": [{"ip_cidr": [target + "/32"], "port": servers["direct"].server_port,
                                        "action": "route", "outbound": "fixture", "override_port": servers[kind].server_port},
                                       {"action": "reject"}]}}
+        if target != HOST:
+            config["route"]["rules"][0]["override_address"] = HOST
         processes[kind] = sing_box(stack, binary, directory, "server-" + kind, config)
     return ports, processes
 

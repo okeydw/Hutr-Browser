@@ -1,5 +1,8 @@
 use anyhow::{bail, Context, Result};
 
+pub(crate) mod vm;
+pub(crate) mod vm_packages;
+
 #[cfg(any(windows, target_os = "linux"))]
 use std::{process::{Output, Stdio}, time::Duration};
 #[cfg(any(windows, target_os = "linux"))]
@@ -8,6 +11,8 @@ use tokio::{process::Command, time::timeout};
 #[cfg(any(windows, target_os = "linux"))]
 const PROBE: &str = include_str!("probe.sh");
 
+pub(crate) mod bundle;
+pub(crate) mod relay;
 const LAUNCHER: &str = "/usr/lib/hutr/isolated-session.py";
 const IMPORTER: &str = "/usr/lib/hutr/import-isolated-image.py";
 
@@ -81,6 +86,7 @@ exec /usr/bin/python3 -ESB "$@""#;
         "--distribution", "Hutr-Runtime", "--user", "root", "--cd", "/", "--exec",
         "/usr/bin/env", "-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "/bin/sh", "-ec", activate, "hutr-start",
         "/usr/bin/env", "-i", "HOME=/home/hutr", "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+        "WAYLAND_DISPLAY=/mnt/wslg/runtime-dir/wayland-0",
         "/bin/sh", "-ec", ready, "hutr-ready", script,
     ]);
     Ok(command)
@@ -93,6 +99,13 @@ async fn runtime_command(script: &str) -> Result<std::process::Command> {
     command.env_clear().env("HOME", dirs::home_dir().context("Не удалось определить домашний каталог")?)
         .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").current_dir("/")
         .args(["-ESB", script]);
+    if script == LAUNCHER {
+        for key in ["WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DISPLAY", "XAUTHORITY"] {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+    }
     Ok(command)
 }
 

@@ -1,6 +1,139 @@
 use super::*;
 use crate::engine::{DriverCommand, DriverRequest};
 
+#[path = "isolated_services.rs"]
+mod services;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[ignore = "requires bundled Chromium and graphical Hutr-Runtime"]
+async fn local_and_container_window_parity() -> Result<()> {
+    use crate::extensions::{Extension, Library};
+    use crate::storage::desk::Bookmark;
+    let dir = tempfile::tempdir()?;
+    let data = dir.path();
+    let manager = Manager::open(data.into(), Some(crate::engine::find_chromium()?), false, 1)?;
+    let addon = data.join("extension");
+    std::fs::create_dir(&addon)?;
+    std::fs::write(addon.join("manifest.json"), serde_json::to_vec(&json!({
+        "manifest_version":3,"name":"Fixture","version":"1.0","background":{"service_worker":"worker.js"}
+    }))?)?;
+    std::fs::write(addon.join("worker.js"), "chrome.runtime.onInstalled.addListener(() => chrome.tabs.create({url:chrome.runtime.getURL('fixture.html'),active:false}));")?;
+    std::fs::write(addon.join("fixture.html"), "<title>Hutr Fixture MV3</title>")?;
+    let mut library = Library::default();
+    let extension = Extension::inspect(&addon)?;
+    let key = extension.id();
+    library.add(extension)?;
+    library.replace(data, &Library::default())?;
+    let outcome: Result<()> = async {
+        for mode in ["local", "isolated"] {
+            let guest = mode == "isolated";
+            let id = manager.save("profile", None, json!({"name":mode,"settings":{
+                "runtime":mode,"isolatedWindow":guest,"isolatedChromium":guest,
+                "blockedResources":["font"],"privacy":{"cleanUtm":true,"blockTrackers":true}
+            }}))?;
+            if guest { eprintln!("Disposable profile {id}"); }
+            manager.store.save_bookmark(&Bookmark {id:Uuid::new_v4(), title:"QA".into(),url:"https://example.com/".into(),
+                targets:[id].into(),..Default::default()},false)?;
+            manager.set_profile_extensions(&[id], &[key])?;
+            manager.start_default(id).await?;
+            ensure!(manager.state()?["sessions"][id.to_string()]["canDiagnose"] == true);
+            manager.open_session_page(id, crate::engine::SessionPage::Diagnostics).await?;
+            manager.session(id)?.browser.check_session_ui(mode).await?;
+            manager.stop(id).await?;
+            if guest {
+                let home = data.join("start.html");
+                std::fs::write(&home, "<title>Hutr Custom</title>")?;
+                crate::homepage::Home::File.save(data, Some(&home))?;
+                manager.set_profile_extensions(&[id], &[])?;
+                manager.start_default(id).await?;
+                let tabs = manager.session(id)?.browser.scenario_tabs().await?;
+                ensure!(tabs.iter().any(|t| t["title"] == "Hutr Custom"), "Custom page missing: {tabs:?}");
+                ensure!(!tabs.iter().any(|t| t["title"] == "Hutr Fixture MV3"));
+                manager.stop(id).await?;
+                eprintln!("Custom HTML on offline restart OK");
+            }
+        }
+        Ok(())
+    }.await;
+    manager.shutdown().await;
+    outcome
+}
+
+#[tokio::test]
+#[ignore = "requires a graphical Hutr-Runtime with Waypipe"]
+async fn isolated_chromium_window_and_background() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let manager = Manager::open(dir.path().into(), None, false, 1)?;
+    let id = manager.save("profile", None, json!({"name":"Window QA","settings":{
+        "runtime":"isolated","isolatedWindow":true,"isolatedChromium":true
+    }}))?;
+    eprintln!("Disposable profile {id}");
+    let outcome: Result<()> = async {
+        for background in [false, true] {
+            let result = if background {
+                manager.start(id, true).await?
+            } else {
+                manager.start_default(id).await?
+            };
+            ensure!(result["headless"] == background);
+            let session = manager.session(id)?;
+            let state = manager.state()?;
+            let entry = &state["sessions"][id.to_string()];
+            ensure!(entry["isolatedChromium"] == !background);
+            ensure!(entry["isolatedWindow"] == !background);
+            ensure!(entry["route"] == "offline" && entry["isolatedInternet"] == false);
+            ensure!(manager.viewer_session(id, session.instance_id).is_err());
+            ensure!(session.browser.has_tabs());
+            manager.stop(id).await?;
+        }
+        Ok(())
+    }.await;
+    manager.shutdown().await;
+    outcome
+}
+
+#[tokio::test]
+#[ignore = "requires a graphical Hutr-Runtime with GPU and public HTTPS"]
+async fn isolated_chromium_gpu_and_internet() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let manager = Manager::open(dir.path().into(), None, false, 1)?;
+    let id = manager.save("profile", None, json!({"name":"Window GPU QA","settings":{
+        "runtime":"isolated","isolatedWindow":true,"isolatedChromium":true,
+        "isolatedGpu":true,"isolatedInternet":true,"startUrls":["https://example.com/"],
+        "privacy":{"preferredLanguage":"de","doNotTrack":true,"blockCamera":true,"blockMicrophone":true,"blockLocation":true}
+    }}))?;
+    eprintln!("Disposable profile {id}");
+    let result: Result<()> = async {
+        manager.start_default(id).await?;
+        let state = manager.state()?;
+        let entry = &state["sessions"][id.to_string()];
+        ensure!(entry["isolatedChromium"] == true && entry["isolatedGpu"] == true);
+        ensure!(entry["route"] == "direct" && entry["isolatedInternet"] == true);
+        manager.session(id)?.browser.check_site_controls().await?;
+        eprintln!("Language, Do Not Track, camera, microphone and location restrictions OK");
+        ensure!(manager.session(id)?.browser.has_tabs());
+        use crate::mcp::actions::Action as Shared;
+        use crate::workspace::Options;
+        let off = Options::default();
+        let on = Options { mcp:true, ..off.clone() };
+        ensure!(manager.shared_tabs(id).await.is_err());
+        manager.store.set_workspace(id, &off, &on)?;
+        let tab = manager.shared_tabs(id).await?.into_iter().find(|t| t.origin == "https://example.com")
+            .context("MCP did not list the HTTPS tab")?;
+        let state = manager.shared_action(id, &tab, Shared::BrowserSnapshot{}).await?;
+        ensure!(state["title"]=="Example Domain");
+        let image = manager.shared_action(id, &tab, Shared::BrowserTakeScreenshot{}).await?;
+        ensure!(image["image"].as_str().is_some_and(|s|s.len()>100));
+        manager.store.set_workspace(id, &on, &off)?;
+        ensure!(manager.shared_action(id, &tab, Shared::BrowserSnapshot{}).await.is_err());
+        eprintln!("MCP tab, snapshot, screenshot and revocation OK");
+        manager.stop(id).await?;
+        Ok(())
+    }.await;
+    manager.shutdown().await;
+    result
+}
+
 fn color(frame: &Snapshot) -> [u8; 3] {
     let pixels = frame.pixels().unwrap();
     pixels.get_pixel(pixels.width() / 2, pixels.height() / 2).0
@@ -12,6 +145,7 @@ async fn isolated_viewer_controls_offline_page() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let manager = Manager::open(dir.path().into(), None, false, 1)?;
     let id = manager.save("profile",None,json!({"name":"Offline QA","settings":{"runtime":"isolated","isolatedWindow":true,"windowSize":[2050,1350]}}))?;
+    eprintln!("Disposable profile {id}");
     let file = dir.path().join("page.html");
     std::fs::write(
         &file,

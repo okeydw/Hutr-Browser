@@ -2,22 +2,18 @@ use super::*;
 use crate::extensions::Library;
 use hutr_browser::sdk::ExtensionInfo;
 
-fn local_profile(config: &Config, id: Uuid) -> Result<()> {
+fn active_profile(config: &Config, id: Uuid) -> Result<()> {
     ensure!(
         !config.archived_at.contains_key(&id),
         "Сначала восстановите профиль из архива"
     );
-    let profile = config.profiles.get(&id).context("Профиль не найден")?;
-    ensure!(
-        profile.settings.runtime == ProfileRuntime::Local,
-        "Расширения доступны только для локальных профилей"
-    );
+    ensure!(config.profiles.contains_key(&id), "Профиль не найден");
     Ok(())
 }
 
 impl Manager {
     pub(crate) fn profile_extensions(&self, id: Uuid) -> Result<Vec<ExtensionInfo>> {
-        local_profile(&self.store.snapshot()?, id)?;
+        active_profile(&self.store.snapshot()?, id)?;
         Ok(Library::load(&self.data)?
             .0
             .into_iter()
@@ -85,7 +81,7 @@ impl Manager {
         Library::update(&self.data, |library| {
             let config = self.store.snapshot()?;
             for id in ids {
-                local_profile(&config, *id)?;
+                active_profile(&config, *id)?;
             }
             let available = library
                 .0

@@ -1,0 +1,58 @@
+#!/bin/sh
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LANG=C.UTF-8
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+mkdir -p /dev/pts /dev/shm /run/user/1000 /run/dbus
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o nosuid,nodev,size=512M tmpfs /dev/shm
+chown 1000:1000 /run/user/1000
+chmod 700 /run/user/1000
+exec >/dev/ttyS0 2>&1
+echo HUTR_GUEST_STARTED
+hostname hutr
+echo '127.0.0.1 localhost hutr' > /etc/hosts
+dbus-uuidgen --ensure
+dbus-daemon --system --fork
+/usr/lib/systemd/systemd-udevd --daemon
+for driver in bochs serio_raw psmouse evdev virtio_pci virtio_net; do modprobe "$driver" || true; done
+udevadm trigger
+udevadm settle --timeout=10
+ip link set lo up
+for dev in /sys/class/net/en* /sys/class/net/eth*; do
+    if test -e "$dev"; then
+        nic=$(basename "$dev")
+        ip link set "$nic" up
+        ip addr add 10.0.2.15/24 dev "$nic"
+        ip route add default via 10.0.2.2 dev "$nic"
+        echo nameserver 10.0.2.3 > /etc/resolv.conf
+        break
+    fi
+done
+export DISPLAY=:0
+/usr/lib/xorg/Xorg :0 vt1 -nolisten tcp -noreset -logfile /tmp/Xorg.log &
+for i in $(seq 1 60); do
+    if xdpyinfo >/dev/null 2>&1; then break; fi
+    sleep 0.25
+done
+if xdpyinfo >/dev/null 2>&1; then
+    echo HUTR_DISPLAY_READY
+    runuser -u hutr -- env HOME=/home/hutr XDG_RUNTIME_DIR=/run/user/1000 DISPLAY=:0 dbus-run-session -- /bin/sh -c '
+        cd "$HOME"
+        openbox &
+        xrandr --output "$(xrandr | awk "/ connected/{print \$1;exit}")" --mode 1360x768 || true
+        chromium --no-first-run --no-default-browser-check --disable-background-networking --disable-sync --password-store=basic --start-maximized about:blank &
+        browser=$!
+        for i in $(seq 1 60); do
+            if xwininfo -root -tree | grep -qi Chromium && pgrep -u hutr -f "type=renderer" >/dev/null; then echo HUTR_CHROMIUM_READY; break; fi
+            sleep 0.5
+        done
+        wait "$browser"
+    '
+else
+    tail -60 /tmp/Xorg.log
+fi
+echo HUTR_GUEST_EXIT
+busybox poweroff -f
+exec sleep infinity

@@ -13,6 +13,16 @@ from packaged_scenarios import local_api, prepare_form, save_template, verify_gr
 
 
 def check_gui_subsystem(path):
+    import ctypes
+    dll = ctypes.WinDLL("kernel32", use_last_error=True)
+    dll.LoadLibraryExW.restype = ctypes.c_void_p
+    dll.FindResourceW.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(dll.LoadLibraryExW(str(path.resolve()), None, 0x22))
+    assert handle.value
+    try:
+        assert not dll.FindResourceW(handle, "HUTR_VM", ctypes.c_void_p(10)), "VM must be installed separately"
+    finally:
+        dll.FreeLibrary(handle)
     with path.open("rb") as stream:
         assert stream.read(2) == b"MZ", path
         stream.seek(0x3c)
@@ -45,14 +55,18 @@ def run_profile(folder, env, expected, profile=None):
         if profile is None:
             assert not profiles
             profile = rpc("save", entity="profile", value={
-                "name": "Проверка переноса", "settings": {"windowSize": [1100, 780]}
+                "name": "Проверка переноса", "settings": {
+                    "windowSize": [1100, 780],
+                    "emulation": {"timezone": "Asia/Omsk", "clockFormat": "24h"}
+                }
             })["id"]
             copied = rpc("copy_profile", id=profile, options={
                 "name": "Проверка копии", "runtime": "local", "windowSize": True
             })["id"]
             assert copied != profile
             archived = rpc("save", entity="profile", value={
-                "name": "В архиве", "organization": {"tags": ["Перенос"], "pinned": True}
+                "name": "В архиве", "organization": {"tags": ["Перенос"], "pinned": True},
+                "settings": {"emulation": {"timezone": "America/New_York", "clockFormat": "12h"}}
             })["id"]
             assert rpc("archive_profiles", ids=[archived])["updated"] == 1
             other = copied
@@ -88,6 +102,15 @@ def run_profile(folder, env, expected, profile=None):
             sessions = rpc("state")["sessions"]
             assert all(sessions[key]["tabs"] for key in (profile, other))
             verify_session_pages(folder / "Data", [profile, other])
+            def clock_for(key):
+                path = folder / "Data" / "profiles" / key / "hutr-extensions" / "SearchProvider" / "profile.json"
+                return json.loads(path.read_text(encoding="utf-8"))["clock"]
+            primary = clock_for(profile)
+            assert primary["zone"] == "Asia/Omsk" and primary["twelve"] is False
+            if moved:
+                secondary = clock_for(other)
+                assert secondary["zone"] == "America/New_York" and secondary["twelve"] is True
+                print("Verified independent clocks after relocating Portable")
             runtime, = runtimes()
             files = {f.relative_to(runtime): f for f in runtime.rglob("*") if f.is_file()}
             assert files.keys() == expected.keys()

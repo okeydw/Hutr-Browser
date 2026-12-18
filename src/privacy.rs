@@ -53,9 +53,44 @@ pub fn content_rules(root: &Path, settings: &crate::model::ProfileSettings) -> R
     Ok(Some(rules(root, "Content", vec![entry])?))
 }
 
-pub fn create_extensions(root: &Path, privacy: &Privacy, scripts: &[UserScript]) -> Result<Vec<PathBuf>> {
+pub(crate) fn emulation_script(emulation: &crate::model::Emulation) -> String {
+    let config = json!({
+        "hardwareConcurrency": emulation.logical_cores(),
+        "deviceMemory": emulation.browser_memory(),
+        "gpuVendor": emulation.gpu_vendor,
+        "gpuRenderer": emulation.gpu_renderer,
+        "userAgent": emulation.user_agent,
+        "platform": emulation.operating_system.map(|os| os.platform()).or(emulation.cpu_architecture.as_deref()),
+        "colorScheme": emulation.color_scheme,
+        "disableWebgpu": emulation.disable_webgpu,
+    });
+    format!("({})({config});", include_str!("../web/fingerprint.js").trim())
+}
+
+pub fn create_extensions(root: &Path, privacy: &Privacy, emulation: Option<&crate::model::Emulation>, scripts: &[UserScript]) -> Result<Vec<PathBuf>> {
     fs::create_dir_all(root)?;
     let mut extensions = Vec::new();
+
+    if let Some(emulation) = emulation {
+        let path = root.join("Emulation");
+        fs::create_dir_all(&path)?;
+        fs::write(path.join("fingerprint.js"), emulation_script(emulation))?;
+        let manifest = json!({
+            "manifest_version": 3,
+            "version": "1.0",
+            "name": "Hutr Browser Emulation",
+            "content_scripts": [{
+                "matches": ["http://*/*", "https://*/*"],
+                "js": ["fingerprint.js"],
+                "run_at": "document_start",
+                "all_frames": true,
+                "match_origin_as_fallback": true,
+                "world": "MAIN"
+            }]
+        });
+        write_json(&path.join("manifest.json"), &manifest)?;
+        extensions.push(path);
+    }
     if privacy.referer != Referer::Default && !privacy.strict_referrer() {
         let mut condition = json!({"regexFilter":"^https?://"});
         if privacy.referer == Referer::ThirdParty {

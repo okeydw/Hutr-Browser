@@ -48,6 +48,9 @@ class Cdp:
 @contextmanager
 def launch(args, profile, close_input=False):
     command = [sys.executable, args.launcher, "--profile", str(profile), "--state", args.state]
+    for key in ("chromium_window", "internet", "nested", "gpu"):
+        if getattr(args, key, False):
+            command.append("--" + key.replace("_", "-"))
     for key in ("socket", "ctr"):
         value = getattr(args, key)
         if value is not None:
@@ -73,7 +76,7 @@ def launch(args, profile, close_input=False):
                     process.kill()
 
 
-def verify_sandbox(peer):
+def verify_sandbox(peer, chromium_window=False):
     target = peer.call("Target.createTarget", {"url": "chrome://sandbox/"})["targetId"]
     session = peer.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
     deadline = time.monotonic() + 15
@@ -93,6 +96,15 @@ def verify_sandbox(peer):
     evaluation = peer.call("Runtime.evaluate", {"returnByValue": True, "expression":
         "document.querySelector('#evaluation')?.textContent.trim()"}, session)
     assert evaluation["result"]["value"] == "You are adequately sandboxed.", evaluation
+    if chromium_window:
+        window = peer.call("Browser.getWindowForTarget", {"targetId": target})
+        assert window["bounds"]["windowState"] in ("maximized", "normal"), window
+        assert "HeadlessChrome" not in peer.call("Browser.getVersion")["userAgent"]
+        second = peer.call("Target.createTarget", {"url":"chrome://version/"})["targetId"]
+        assert peer.call("Browser.getWindowForTarget", {"targetId":second})["windowId"] == window["windowId"]
+        peer.call("Target.activateTarget", {"targetId":target})
+        peer.call("Target.closeTarget", {"targetId":second})
+        print("Chromium window, visible toolbar mode and tab switching passed", flush=True)
 
 
 def cookie_values(peer):
@@ -166,20 +178,73 @@ def verify_foreign_marker_hidden(peer, session, state, foreign, filename):
             raise AssertionError(f"Expected an inaccessible foreign marker at {path}, got {response}")
 
 
+def verify_web(peer, online):
+    target = peer.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+    session = peer.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
+    result = peer.call("Page.navigate", {"url": "https://example.com/"}, session)
+    if online:
+        assert not result.get("errorText"), result
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            title = peer.call("Runtime.evaluate", {"expression": "document.title"}, session)
+            if title["result"].get("value") == "Example Domain":
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("HTTPS page failed to load")
+    else:
+        assert result.get("errorText") in ("net::ERR_INTERNET_DISCONNECTED", "net::ERR_NAME_NOT_RESOLVED",
+                                           "net::ERR_ADDRESS_UNREACHABLE", "net::ERR_NAME_RESOLUTION_FAILED"), result
+    print("Public HTTPS:", "connected" if online else result["errorText"], flush=True)
+    peer.call("Target.closeTarget", {"targetId": target})
+
+
+def verify_gpu(peer):
+    target = peer.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+    session = peer.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
+    pixels = peer.call("Runtime.evaluate", {"returnByValue": True, "expression": """(() => {
+        const gl = document.createElement('canvas').getContext('webgl');
+        if (!gl) return null;
+        gl.clearColor(0, 1, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        const pixel = new Uint8Array(4);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        return Array.from(pixel);
+    })()"""}, session)
+    assert pixels["result"].get("value") == [0, 255, 0, 255], pixels
+    peer.call("Target.closeTarget", {"targetId": target})
+    gpu = peer.call("SystemInfo.getInfo")["gpu"]
+    renderer = gpu["auxAttributes"].get("glRenderer", "")
+    print("Renderer:", renderer, "Compositor:", gpu["featureStatus"].get("gpu_compositing"), flush=True)
+    assert renderer and not any(s in renderer.lower() for s in ("swiftshader", "llvmpipe", "softpipe")), renderer
+    assert gpu["featureStatus"]["opengl"].startswith("enabled"), gpu["featureStatus"]
+
+
 def main():
     parser = argparse.ArgumentParser(description="Exercise CDP, sandboxing and profile storage through the isolated Chromium launcher")
     parser.add_argument("--launcher", type=Path, default=Path(__file__).resolve().parents[2] / "packaging/isolated-session.py")
     parser.add_argument("--socket", type=Path)
+    parser.add_argument("--chromium-window", action="store_true")
+    parser.add_argument("--internet", action="store_true", help="Check public HTTPS against an offline peer")
+    parser.add_argument("--gpu", action="store_true")
+    parser.add_argument("--nested", action="store_true")
     parser.add_argument("--ctr", type=Path)
     parser.add_argument("--state", type=Path, required=True, help="Private disposable profile storage owned by the caller")
     parser.add_argument("--cgroup-root", type=Path, help="Verify live task limits and cleanup in this delegated hutr-isolated cgroup")
     args = parser.parse_args()
     a, b = uuid.uuid4(), uuid.uuid4()
     with launch(args, a) as first:
-        verify_sandbox(first)
+        verify_sandbox(first, args.chromium_window)
+        if args.gpu:
+            verify_gpu(first)
         assert not cookie_values(first)
         set_cookie(first, str(a))
-        with launch(args, b) as second:
+        other = argparse.Namespace(**vars(args))
+        other.internet = False
+        with launch(other, b) as second:
+            if args.internet:
+                verify_web(first, True)
+                verify_web(second, False)
             first_session, first_name = create_marker(first, a)
             second_session, second_name = create_marker(second, b)
             verify_foreign_marker_hidden(first, first_session, args.state.absolute(), b, second_name)

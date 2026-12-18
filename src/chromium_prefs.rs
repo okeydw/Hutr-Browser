@@ -234,9 +234,14 @@ pub fn search_extension(directory: &Path, settings: &ProfileSettings,bookmarks:&
         "key": SESSION_EXTENSION_KEY,
         "icons":{"16":"hutr-16.png","32":"hutr-32.png","48":"hutr-48.png","128":"hutr-128.png"},
         "permissions":["search"],
+        "optional_permissions":["tabGroups"],
         "action":{"default_title":profile,"default_icon":{"16":"hutr-16.png","32":"hutr-32.png"},"default_popup":"popup.html"},
         "background":{"service_worker":"badge.js"}
     });
+    if path.join("keeper.json").is_file() {
+        manifest["permissions"] = json!(["search", "activeTab", "scripting"]);
+        manifest["host_permissions"] = json!(["http://127.0.0.1/*"]);
+    }
     if let Some((name, template)) = &provider {
         let mut icon = url::Url::parse(&template.replace("{searchTerms}", "hutr-query"))?;
         icon.set_path("/favicon.ico");
@@ -254,8 +259,21 @@ pub fn search_extension(directory: &Path, settings: &ProfileSettings,bookmarks:&
         });
     }
     let policy = settings.privacy.clone().unwrap_or_default();
-    let config = json!({"profile":profile, "links":{"keys":crate::privacy::link_keys(&policy),"protected":crate::privacy::PROTECTED_KEYS,"exceptions":policy.utm_exceptions.iter().map(|s|s.to_ascii_lowercase()).collect::<Vec<_>>()}, "provider":provider.as_ref().map(|(name, _)|name).copied().unwrap_or("Chromium"),
-        "bookmarks":bookmarks,"template":provider.as_ref().map(|(_, template)|template)});
+    let config = json!({
+        "profile": profile,
+        "emulation": settings.emulation,
+        "links": {
+            "keys": crate::privacy::link_keys(&policy),
+            "protected": crate::privacy::PROTECTED_KEYS,
+            "exceptions": policy.utm_exceptions.iter().map(|s| s.to_ascii_lowercase()).collect::<Vec<_>>()
+        },
+        "provider": provider.as_ref().map(|(name, _)| name).copied().unwrap_or("Chromium"),
+        "bookmarks": bookmarks,
+        "template": provider.as_ref().map(|(_, template)| template)
+    });
+    let mut config = config;
+    config["clock"] = crate::launcher::session_clock(settings.emulation.as_ref());
+    config["virtualMedia"] = json!(settings.virtual_media);
     write_json(&path.join("profile.json"), &config)?;
     for (name, bytes) in [
         ("hutr-16.png", include_bytes!(concat!(env!("OUT_DIR"), "/hutr-16.png")).as_slice()),
@@ -265,11 +283,18 @@ pub fn search_extension(directory: &Path, settings: &ProfileSettings,bookmarks:&
         ("hutr.svg", include_bytes!("../web/session/hutr.svg").as_slice()),
         ("start.html", include_bytes!("../web/session/start.html").as_slice()),
         ("media.html", include_bytes!("../web/session/media.html").as_slice()),
+        ("sources.js", include_bytes!("../web/session/sources.js").as_slice()),
+        ("video-source.js", include_bytes!("../web/session/video-source.js").as_slice()),
+        ("device-output.js", include_bytes!("../web/session/device-output.js").as_slice()),
+        ("microphone-worklet.js", include_bytes!("../web/session/microphone-worklet.js").as_slice()),
+        ("output.html", include_bytes!("../web/session/output.html").as_slice()),
         ("media.js", include_bytes!("../web/session/media.js").as_slice()),
         ("media-timeline.js", include_bytes!("../web/session/media-timeline.js").as_slice()),
         ("playback-monitor.js", include_bytes!("../web/session/playback-monitor.js").as_slice()),
         ("waveform.js", include_bytes!("../web/session/waveform.js").as_slice()),
         ("popup.html", include_bytes!("../web/session/popup.html").as_slice()),
+        ("keeper.js", include_bytes!("../web/session/keeper.js").as_slice()),
+        ("keeper-worker.js", include_bytes!("../web/session/keeper-worker.js").as_slice()),
         ("diagnostics.html", include_bytes!("../web/session/diagnostics.html").as_slice()),
         ("diagnostics.css", include_bytes!("../web/session/diagnostics.css").as_slice()),
         ("clean-links.js", include_bytes!("../web/clean-links.js").as_slice()),

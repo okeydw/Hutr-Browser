@@ -1,5 +1,6 @@
 use super::*;
 use crate::vault::{self, Edit, Vault};
+use crate::vault::bridge::{Action as SiteAction, Fields, Hub, Prompt};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -12,6 +13,7 @@ struct Generated {
 
 #[derive(Default)]
 pub(super) struct Passwords {
+    prompt: Option<Prompt>,
     generated: Option<Generated>,
     opened: Option<Arc<Vault>>,
     busy: Option<mpsc::Receiver<Result<Vault>>>,
@@ -74,6 +76,94 @@ fn pick(ui: &mut Ui, p: Palette, value: &mut String, export: bool) {
 }
 
 impl Passwords {
+    pub fn receive(&mut self, hub: &Hub) -> bool {
+        if self.prompt.as_ref().is_some_and(|request| !request.active()) {
+            self.prompt = None;
+            self.message = Some((false, "Запрос отменён или истёк. Повторите действие на сайте.".into()));
+        }
+        if self.prompt.is_some() || self.edit.is_some() || self.busy.is_some() {
+            return false;
+        }
+        let Some(request) = hub.take() else { return false };
+        self.message = None;
+        self.generated = None;
+        self.prompt = Some(request);
+        true
+    }
+
+    fn site_request(&mut self, ui: &mut Ui, p: Palette, profiles: &Value) {
+        let request = self.prompt.as_ref().unwrap();
+        let profile = request.profile.to_string();
+        let filling = request.action == SiteAction::Fill;
+        let label = match request.action {
+            SiteAction::Save => "Сохранить новый вход",
+            SiteAction::Update => "Обновить запись",
+            SiteAction::Fill => match request.fields {
+                Fields::Username => "Заполнить только логин",
+                Fields::Password => "Заполнить только пароль",
+                _ => "Заполнить логин и пароль",
+            },
+        };
+        ui.horizontal_wrapped(|ui| {
+            heading(ui, label, 19.);
+            ui.colored_label(p.muted, format!("{} · {}", views::name(&profiles[&profile]), &profile[..8]));
+        });
+        ui.add(Label::new(RichText::new(&request.origin).monospace().strong()).wrap());
+        if ui.neon_button("Отменить запрос").clicked() {
+            self.prompt = None;
+            return;
+        }
+        ui.separator();
+        let Some(opened) = &self.opened else { return };
+        if filling {
+            ui.label("Проверьте адрес. Сайт получит выбранные данные сразу после заполнения.");
+        } else {
+            ui.label("Введите пароль в редакторе Hutr или сгенерируйте новый. Страница не передаёт введённые данные.");
+        }
+        let mut count = 0;
+        if request.action != SiteAction::Save {
+            for row in opened.db.iter_all_entries() {
+                if !request.matches(row.get_url().unwrap_or_default(), row.get("HutrProfile").unwrap_or_default()) {
+                    continue;
+                }
+                count += 1;
+                let clicked = ui.horizontal_wrapped(|ui| {
+                    let clicked = action(ui, if filling { "Заполнить" } else { "Изменить" }, p).clicked();
+                    ui.strong(row.get_title().unwrap_or("Без названия"));
+                    ui.label(row.get_username().unwrap_or_default());
+                    ui.colored_label(p.muted, if row.get("HutrProfile").unwrap_or_default().is_empty() { "Общая" } else { "В профиле" });
+                    clicked
+                }).inner;
+                if clicked {
+                    if filling {
+                        match request.approve(opened, row.id()) {
+                            Ok(()) => self.message = Some((true, "Заполнение разрешено для исходной вкладки. Проверьте форму на сайте.".into())),
+                            Err(e) => { self.message = Some((false, e.to_string())); return; }
+                        }
+                    } else {
+                        self.edit = opened.edit(row.id()).ok();
+                        self.reveal = false;
+                    }
+                    self.prompt = None;
+                    return;
+                }
+            }
+            if count == 0 {
+                ui.colored_label(p.muted, "Для этого сайта и профиля пока нет записей.");
+            }
+        }
+        if ui.neon_button("Создать запись для сайта").clicked() {
+            self.edit = Some(Edit {
+                title: request.origin.trim_start_matches("https://").to_owned(),
+                url: request.origin.clone(),
+                profile: Some(request.profile),
+                ..Edit::default()
+            });
+            self.reveal = false;
+            self.prompt = None;
+        }
+    }
+
     pub fn lock(&mut self) {
         *self = Self::default();
     }
@@ -323,7 +413,7 @@ impl Passwords {
         ui.add(controls::Field::search(
             TextEdit::singleline(&mut self.query)
                 .desired_width(f32::INFINITY)
-                .hint_text(theme::hint(p, "Поиск по названию или профилю")),
+                .hint_text(theme::hint(p, "Поиск по названию, логину, сайту или профилю")),
         ));
         let query = self.query.trim().to_lowercase();
         let mut rows = Vec::new();
@@ -336,6 +426,8 @@ impl Passwords {
                 .unwrap_or_else(|| "Общая запись".into());
             if query.is_empty()
                 || title.to_lowercase().contains(&query)
+                || row.get_url().is_some_and(|s| s.to_lowercase().contains(&query))
+                || row.get_username().is_some_and(|s| s.to_lowercase().contains(&query))
                 || profile.to_lowercase().contains(&query)
             {
                 rows.push((title, profile, row.id()));
@@ -419,16 +511,20 @@ impl Passwords {
             }
         }
         ScrollArea::vertical()
-            .id_salt(("vault", self.edit.is_some(), self.opened.is_some()))
+            .id_salt(("vault", self.edit.is_some(), self.opened.is_some(), self.prompt.is_some()))
             .show(ui, |ui| {
                 ui.set_max_width((ui.available_width() - 12.).min(730.));
-                if self.edit.is_none() {
+                if self.edit.is_none() && self.prompt.is_none() {
                     self.generator(ui, p);
                     ui.add_space(6.);
                 }
                 p.card().inner_margin(18).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 9.;
+                    let site_request = self.prompt.is_some();
+                    if site_request {
+                        self.site_request(ui, p, profiles);
+                    }
                     if let Some(opened) = self.opened.clone() {
                         let mut lock = false;
                         ui.horizontal_wrapped(|ui| {
@@ -443,7 +539,9 @@ impl Passwords {
                             self.lock();
                             return;
                         }
-                        if self.edit.is_some() {
+                        if site_request {
+                            if self.prompt.is_none() { ui.ctx().request_repaint(); }
+                        } else if self.edit.is_some() {
                             self.editor(ui, p, data, profiles, &opened);
                         } else {
                             self.list(ui, p, data, profiles, &opened);

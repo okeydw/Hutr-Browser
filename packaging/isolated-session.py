@@ -8,11 +8,17 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
 from hutr_containerd import IMAGE, MANIFEST, NAMESPACE, SNAPSHOTTER, chromium_seccomp_options, read_content, require, rootless_peer
+from hutr_graphics import desktop, gpu_environment, runtime_layer
+from hutr_network import web_network
+from hutr_addons import addons, index_mounts
+from hutr_relay import listeners, relay
+import asyncio
 
 
 GUEST_DATA = "/home/hutr/profile"
@@ -152,7 +158,59 @@ def session_media(args, parent, stopping):
         root.rmdir()
 
 
-def check_task(spec, policy, source, command, name, image_root, media):
+DISPLAY_SOCKET = "/tmp/hutr-wayland"
+
+
+@contextmanager
+def display_session(enabled, dimensions, stopping, host_runtime, nested, gpu):
+    if not enabled:
+        yield None, stopping
+        return
+    env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+    display = os.environ.get("WAYLAND_DISPLAY", "wayland-0")
+    socket = Path(host_runtime) / display
+    if socket.is_absolute() and socket.is_socket() and socket.stat().st_uid == os.getuid():
+        if not nested:
+            with desktop(socket, stopping, gpu) as result:
+                yield result
+            return
+        backend = ["--backend=wayland", "--display=" + str(socket)]
+    elif os.environ.get("DISPLAY", "").startswith(":"):
+        backend = ["--backend=x11"]
+        env["DISPLAY"] = os.environ["DISPLAY"]
+        env["XAUTHORITY"] = os.environ.get("XAUTHORITY", str(Path.home() / ".Xauthority"))
+    else:
+        raise ValueError("Нет графического сеанса Wayland или X11. Проверьте WSLg или выберите «В фоне»")
+    require(Path("/usr/bin/weston").is_file(), "Для вложенного окна установите Weston в среде Hutr")
+    width, height = dimensions or (1100, 720)
+    with tempfile.TemporaryDirectory(prefix="hutr-display-", dir="/tmp") as directory:
+        env["XDG_RUNTIME_DIR"] = directory
+        env["HOME"] = directory
+        local = Path(directory) / "wayland-0"
+        config = Path(directory) / "weston.ini"
+        config.write_text("[shell]\npanel-position=none\nlocking=false\nbackground-type=solid\n"
+                          "background-color=0xff12121c\nstartup-animation=none\nclose-animation=none\nallow-zap=false\n")
+        args = ["/usr/bin/weston", *backend, "--renderer=pixman", "--shell=desktop-shell.so",
+                "--config=" + str(config), "--socket=wayland-0", "--idle-time=0", f"--width={width}", f"--height={height}"]
+        with subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as compositor:
+            try:
+                deadline = time.monotonic() + 10
+                while not local.is_socket():
+                    require(compositor.poll() is None and not stopping() and time.monotonic() < deadline,
+                            "Не удалось открыть отдельное окно Weston. Проверьте графический сеанс")
+                    time.sleep(0.05)
+                local.chmod(0o666)
+                yield local, lambda: stopping() or compositor.poll() is not None
+            finally:
+                if compositor.poll() is None:
+                    compositor.terminate()
+                    try:
+                        compositor.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        compositor.kill()
+
+
+def check_task(spec, policy, source, command, name, image_root, media, display=None, netns=None, devices=None):
     require(spec["root"]["path"] == str(image_root) and spec["root"].get("readonly") is True,
             "The container must use the read-only Chromium image")
     process = spec["process"]
@@ -167,9 +225,14 @@ def check_task(spec, policy, source, command, name, image_root, media):
             "The task does not have the 2 GiB memory limit")
     require(linux["seccomp"] == policy, "The task does not use the reviewed Chromium seccomp policy")
     namespaces = {entry["type"] for entry in linux["namespaces"] if not entry.get("path")}
-    require({"mount", "network", "pid", "ipc", "uts"}.issubset(namespaces), "Expected private namespaces")
+    require({"mount", "pid", "ipc", "uts"}.issubset(namespaces), "Expected private namespaces")
+    require([entry.get("path") or None for entry in linux["namespaces"] if entry["type"] == "network"] == [netns],
+            "Unexpected network namespace")
     count = 0
     remaining_media = dict(media)
+    remaining_devices = dict(devices or {})
+    if display is not None:
+        remaining_media[DISPLAY_SOCKET] = display
     for mount in spec["mounts"]:
         options = set(mount.get("options", []))
         if mount["destination"] == GUEST_DATA:
@@ -177,6 +240,10 @@ def check_task(spec, policy, source, command, name, image_root, media):
                     {"bind", "rw", "nosuid", "nodev", "noexec"}.issubset(options)
                     and not options & {"rbind", "shared", "rshared"}, "Unexpected profile mount")
             count += 1
+        elif mount["destination"] in remaining_devices:
+            device, flags = remaining_devices.pop(mount["destination"])
+            require(mount["type"] == "bind" and mount["source"] == str(device)
+                    and options == set(flags.split(":")), "Unexpected GPU mount")
         elif mount["destination"] in remaining_media:
             expected = remaining_media.pop(mount["destination"])
             require(mount["type"] == "bind" and mount["source"] == str(expected)
@@ -184,7 +251,7 @@ def check_task(spec, policy, source, command, name, image_root, media):
         else:
             require(mount["type"] in {"proc", "tmpfs", "sysfs", "cgroup", "cgroup2", "devpts", "mqueue"}
                     and not options & {"bind", "rbind"}, "Unexpected host mount")
-    require(count == 1 and not remaining_media, "Missing private profile storage or media mount")
+    require(count == 1 and not remaining_media and not remaining_devices, "Missing profile, device or media mount")
 
 
 @contextmanager
@@ -254,9 +321,15 @@ def shared_image(ctr, enter, root, layer):
         release()
 
 
-def stream_task(ctr, name, stopping):
-    with subprocess.Popen([*ctr, "tasks", "start", name], stdin=subprocess.PIPE, bufsize=0) as client:
+def stream_task(ctr, name, stopping, sockets):
+    with subprocess.Popen([*ctr, "tasks", "start", name], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE if sockets else None, bufsize=0) as client:
         try:
+            if sockets:
+                asyncio.run(relay(client, sockets, stopping))
+                if client.poll() not in (0, None):
+                    raise ValueError(f"Chromium task exited with code {client.returncode}")
+                return
             pending = b""
             poll = select.poll()
             pipe_fd = client.stdin.fileno()
@@ -298,6 +371,21 @@ def stream_task(ctr, name, stopping):
 def session(args, stopping):
     require(os.uname().machine == "x86_64", "The reviewed isolated runtime requires amd64")
     command = list(COMMAND)
+    require(not (args.gateway_port and args.internet), "Direct routing and proxy cannot be combined")
+    require(args.keeper_port is None or (args.chromium_window and args.session_bytes), "KeePass requires a manual Chromium window")
+    if args.gateway_port is not None:
+        command.extend([f"--proxy-server=http://127.0.0.1:{args.gateway_port}", "--disable-quic",
+                        "--webrtc-ip-handling-policy=disable_non_proxied_udp"])
+    require(not (args.gpu or args.nested) or args.chromium_window, "Графические параметры требуют окна Chromium")
+    if args.chromium_window:
+        command.remove("--headless")
+        command.append("--ozone-platform=wayland")
+        if args.nested:
+            command.append("--start-maximized")
+        if args.gpu:
+            command.extend(["--use-gl=angle", "--use-angle=gl"])
+        else:
+            command.append("--disable-gpu")
     if args.window_size:
         width, height = args.window_size
         require(200 <= width <= 8192 and 200 <= height <= 8192, "Window dimensions must be between 200 and 8192")
@@ -315,6 +403,7 @@ def session(args, stopping):
     private_directory(args.state)
     runtime = args.state / "ctr-runtime"
     private_directory(runtime)
+    host_runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     os.environ["XDG_RUNTIME_DIR"] = str(runtime)
     parent = args.state / str(args.profile)
     private_directory(parent)
@@ -330,33 +419,72 @@ def session(args, stopping):
         labels["io.hutr.run"] = str(uuid.uuid4())
         label_args = [arg for key, value in labels.items() for arg in ("--label", f"{key}={value}")]
         data = profile_data(parent, peer, enter)
+        if args.session_bytes is not None:
+            preferences = Path(__file__).resolve().with_name("hutr_preferences.py")
+            result = subprocess.run([*enter, "/usr/bin/python3", "-ISB", str(preferences), str(data),
+                                     args.language, *args.preference], stdin=subprocess.DEVNULL, timeout=15)
+            require(result.returncode == 0, "Не удалось применить настройки приватности Chromium")
+        if args.disable_webgl:
+            command.append("--disable-webgl")
+        if args.disable_webgpu:
+            command.append("--disable-blink-features=WebGPU")
         image_root = parent / "image-root"
-        with session_media(args, parent, stopping) as media, shared_image(ctr, enter, image_root, layer), limited_cgroup(peer, name), tempfile.TemporaryDirectory(dir=parent) as temporary:
+        live = args.virtual_media and args.camera_bytes is None and args.microphone_bytes is None
+        with (
+            addons(args, parent, command, stopping) as resources,
+            session_media(args, parent, stopping) as media,
+            shared_image(ctr, enter, image_root, layer),
+            limited_cgroup(peer, name),
+            tempfile.TemporaryDirectory(dir=parent) as temporary,
+            runtime_layer(enter, image_root, Path(temporary), args.internet, args.gpu, live) as (root, devices),
+            web_network(peer, args.internet, live or args.gateway_port is not None or args.keeper_port is not None) as (network, disconnected),
+            listeners(peer, network, args.gateway_port, args.keeper_port) as sockets,
+            display_session(args.chromium_window, args.window_size, stopping, host_runtime, args.nested, args.gpu) as (display, finished),
+        ):
             options, policy = chromium_seccomp_options(ctr, Path(temporary), "amd64")
             if stopping():
                 return
             mount = f"type=bind,src={data},dst={GUEST_DATA},options=bind:rw:nosuid:nodev:noexec"
             media_mounts = []
-            if media:
+            if network:
+                options.extend(["--with-ns", "network:" + network])
+            if devices:
+                for destination, (source, flags) in devices.items():
+                    options.extend(["--mount", f"type=bind,src={source},dst={destination},options={flags}"])
+                for variable in gpu_environment():
+                    options.extend(["--env", variable])
+            if display is not None:
+                media_mounts.extend(["--mount", f"type=bind,src={display},dst={DISPLAY_SOCKET},options=bind:ro:nosuid:nodev:noexec",
+                                     "--env", "WAYLAND_DISPLAY=" + DISPLAY_SOCKET, "--env", "XDG_RUNTIME_DIR=/home/hutr"])
+            if live:
+                resources["/home/hutr/media.py"] = Path(__file__).resolve().with_name("hutr_media.py")
+                command[4:4] = ["/usr/bin/python3.13", "-IB", "/home/hutr/media.py"]
+                command.append("--enable-features=WebRtcPipeWireCamera,kWebRtcPipeWireCamera")
+            elif media:
                 command.append("--use-fake-device-for-media-stream")
-            for dest, source in media.items():
+            for dest, source in (media | resources).items():
                 media_mounts.extend(["--mount", f"type=bind,src={source},dst={dest},options=bind:ro:nosuid:nodev:noexec"])
+                if dest in resources:
+                    continue
                 kind = "video" if dest.endswith(".y4m") else "audio"
                 command.append(f"--use-file-for-fake-{kind}-capture={dest}")
+            media_mounts.extend(index_mounts(resources))
             subprocess.run([*ctr, "containers", "create", "--rootfs", "--read-only", "--seccomp", *options, *label_args,
                             "--memory-limit", str(MEMORY_BYTES), "--cpu-quota", str(CPU_QUOTA_US),
                             "--cpu-period", str(CPU_PERIOD_US), "--user", "1000:1000", "--cwd", "/home/hutr",
                             "--mount", "type=tmpfs,dst=/home/hutr,options=nosuid:nodev:noexec:uid=1000:gid=1000:mode=0700:size=64m",
-                            "--mount", mount, *media_mounts,
+                            "--mount", mount,
                             "--mount", "type=tmpfs,dst=/tmp,options=nosuid:nodev:noexec:mode=1777:size=256m",
+                            *media_mounts,
                             "--env", "HOME=/home/hutr", "--env", "PATH=/usr/local/bin:/usr/bin:/bin",
-                            str(image_root), name, *command],
+                            str(root), name, *command],
                            check=True, stdout=subprocess.DEVNULL)
             try:
                 spec = json.loads(subprocess.check_output([*ctr, "containers", "info", "--spec", name]))
-                check_task(spec, policy, data, command, name, image_root, media)
-                if not stopping():
-                    stream_task(ctr, name, stopping)
+                check_task(spec, policy, data, command, name, root, media | resources, display, network, devices)
+                if not finished():
+                    stream_task(ctr, name, lambda: finished() or disconnected(), sockets)
+                    require(not disconnected(), "Сетевой процесс контейнера остановлен")
             finally:
                 remove_container(ctr, name)
 
@@ -368,7 +496,20 @@ def main():
     parser.add_argument("--ctr", type=Path, default=Path("/usr/bin/ctr"))
     parser.add_argument("--state", type=Path, default=Path.home() / ".local/share/hutr/sessions")
     parser.add_argument("--window-size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"))
+    parser.add_argument("--chromium-window", action="store_true")
+    parser.add_argument("--session-bytes", type=int)
+    parser.add_argument("--language", default="", choices=("", "ru", "en", "de", "fr", "es", "uk", "zh-CN"))
+    parser.add_argument("--preference", action="append", default=[],
+                        choices=("hide-name", "dnt", "third-party", "location", "camera", "microphone", "referrer"))
+    parser.add_argument("--disable-webgl", action="store_true")
+    parser.add_argument("--disable-webgpu", action="store_true")
+    parser.add_argument("--nested", action="store_true")
+    parser.add_argument("--gpu", action="store_true")
+    parser.add_argument("--internet", action="store_true")
+    parser.add_argument("--gateway-port", type=int)
+    parser.add_argument("--keeper-port", type=int)
     parser.add_argument("--camera-bytes", type=int)
+    parser.add_argument("--virtual-media", action="store_true")
     parser.add_argument("--microphone-bytes", type=int)
     args = parser.parse_args()
     os.umask(0o077)

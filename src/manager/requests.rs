@@ -4,7 +4,7 @@ impl Manager {
     pub fn request_gateway(&self, id: Option<Uuid>) -> Result<Option<std::net::SocketAddr>> {
         let Some(id) = id else { return Ok(None) };
         let session = self.session(id)?;
-        ensure!(session.settings.runtime != ProfileRuntime::Isolated, "Изолированный профиль работает без сетевого маршрута");
+        ensure!(session.settings.runtime != ProfileRuntime::Isolated, "Запросы из лаунчера недоступны для контейнеров");
         if let Some(gateway) = &session.gateway {
             ensure!(gateway.active().is_some(), "Профиль ожидает рабочий прокси");
             return Ok(Some(gateway.address()));

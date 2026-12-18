@@ -40,7 +40,7 @@ pub(crate) fn read_html(path: &Path) -> Result<Vec<u8>> {
 impl Home {
     pub fn for_launch(data: &Path, settings: &ProfileSettings, webdriver: bool) -> Option<Url> {
         if webdriver
-            || settings.runtime != ProfileRuntime::Local
+            || (settings.runtime == ProfileRuntime::Isolated && !settings.isolated_chromium)
             || settings
                 .start_urls
                 .as_ref()
@@ -48,7 +48,8 @@ impl Home {
         {
             return None;
         }
-        Self::read(data).url(data)
+        Self::read(data).url(data).filter(|url|
+            settings.runtime == ProfileRuntime::Local || settings.isolated_internet || url.scheme() == "file")
     }
 
     pub fn read(data: &Path) -> Self {

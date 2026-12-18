@@ -25,13 +25,19 @@ fn address(text: &str) -> Result<url::Url> {
     );
     let url = url::Url::parse(text).map_err(|_| anyhow::anyhow!("Проверьте адрес подписки"))?;
     ensure!(
-        url.username().is_empty()
-            && url.password().is_none()
-            && url
-                .domain()
-                .is_some_and(|d| d.contains('.') && !d.ends_with(".local")),
-        "Укажите домен подписки без логина и пароля"
+        url.username().is_empty() && url.password().is_none(),
+        "Укажите адрес подписки без логина и пароля"
     );
+    let allowed = match url.host() {
+        Some(url::Host::Domain(domain)) => {
+            let name = domain.trim_end_matches('.');
+            name.contains('.') && !name.ends_with(".local") && !name.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => public(ip.into()),
+        Some(url::Host::Ipv6(ip)) => public(ip.into()),
+        None => false,
+    };
+    ensure!(allowed, "Укажите публичный домен или IP-адрес подписки");
     Ok(url)
 }
 
@@ -59,31 +65,38 @@ fn public(ip: IpAddr) -> bool {
     }
 }
 
-async fn download(text: &str) -> Result<Preview> {
+async fn subscription_request(text: &str) -> Result<reqwest::RequestBuilder> {
     let url = address(text)?;
-    let host = url.domain().context("Укажите домен подписки")?;
-    let addresses: Vec<_> = tokio::net::lookup_host((host, url.port().unwrap_or(443)))
-        .await
-        .map_err(|_| anyhow::anyhow!("Не удалось найти сервер подписки"))?
-        .collect();
-    ensure!(
-        !addresses.is_empty() && addresses.iter().all(|a| public(a.ip())),
-        "Для подписки нужен общедоступный HTTPS-сервер"
-    );
-    let client = reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .no_proxy()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
-        .resolve_to_addrs(host, &addresses)
-        .user_agent(concat!("Hutr/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Hutr/", env!("CARGO_PKG_VERSION")));
+    if let Some(host) = url.domain() {
+        let addresses: Vec<_> = tokio::net::lookup_host((host, url.port().unwrap_or(443)))
+            .await
+            .map_err(|_| anyhow::anyhow!("Не удалось найти сервер подписки"))?
+            .collect();
+        ensure!(
+            !addresses.is_empty() && addresses.iter().all(|a| public(a.ip())),
+            "Для подписки нужен общедоступный HTTPS-сервер"
+        );
+        builder = builder.resolve_to_addrs(host, &addresses);
+    }
+    let client = builder
         .build()
         .map_err(|_| anyhow::anyhow!("Не удалось открыть HTTPS-клиент"))?;
-    let mut response = client
+    Ok(client
         .get(url)
-        .header("Accept", "text/plain,application/json")
+        .header("Accept", "text/plain,application/json"))
+}
+
+async fn download(text: &str) -> Result<Preview> {
+    let mut response = subscription_request(text)
+        .await?
         .send()
         .await
-        .map_err(|_| anyhow::anyhow!("Не удалось подключиться к серверу подписки по HTTPS"))?;
+        .map_err(|_| anyhow::anyhow!("Не удалось подключиться по HTTPS. Проверьте доступность сервера и сертификат для указанного домена или IP-адреса"))?;
     ensure!(
         response.status() == reqwest::StatusCode::OK,
         "Подписка вернула HTTP {}. Проверьте прямой адрес",

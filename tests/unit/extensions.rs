@@ -81,7 +81,7 @@ fn extension_selection_is_atomic_and_does_not_overwrite_newer_changes() -> Resul
         .patch_profile_extensions(&[first], &[b], &[a, a], None)
         .is_err());
     assert!(manager
-        .patch_profile_extensions(&[first, isolated], &[b], &[a], None)
+        .patch_profile_extensions(&[first, Uuid::new_v4()], &[b], &[a], None)
         .is_err());
     assert!(manager
         .patch_profile_extensions(&[first], &[b], &[Uuid::new_v4()], None)
@@ -119,10 +119,10 @@ fn extension_selection_is_atomic_and_does_not_overwrite_newer_changes() -> Resul
     assert!(manager
         .set_profile_extensions(&[first, Uuid::new_v4()], &[])
         .is_err());
-    assert!(manager
-        .set_profile_extensions(&[first, isolated], &[])
-        .is_err());
-    assert!(manager.profile_extensions(isolated).is_err());
+    manager.set_profile_extensions(&[first, isolated], &[a])?;
+    assert!(manager.profile_extensions(isolated)?[0].enabled);
+    manager.set_profile_extensions(&[isolated], &[])?;
+    assert_eq!(std::fs::read(root.join("extensions.json"))?, previous);
     manager.set_archived(vec![second], true)?;
     assert!(manager
         .set_profile_extensions(&[first, second], &[])

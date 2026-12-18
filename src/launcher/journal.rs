@@ -20,29 +20,7 @@ pub(super) struct Filter {
     pub(super) focus: Option<Uuid>,
 }
 
-#[cfg(windows)]
-pub(super) fn local(seconds:u64)->Option<(String,String)> {
-    use windows_sys::Win32::{Foundation::{FILETIME,SYSTEMTIME},System::Time::{FileTimeToSystemTime,SystemTimeToTzSpecificLocalTimeEx}};
-    let ticks=seconds.checked_add(11_644_473_600)?.checked_mul(10_000_000)?;
-    let file=FILETIME{dwLowDateTime:ticks as u32,dwHighDateTime:(ticks>>32) as u32};
-    let mut utc=SYSTEMTIME::default();
-    let mut value=SYSTEMTIME::default();
-    unsafe {
-        if FileTimeToSystemTime(&file,&mut utc)==0 || SystemTimeToTzSpecificLocalTimeEx(std::ptr::null(),&utc,&mut value)==0{return None;}
-    }
-    Some((format!("{:02}.{:02}.{:04}",value.wDay,value.wMonth,value.wYear),format!("{:02}:{:02}:{:02}",value.wHour,value.wMinute,value.wSecond)))
-}
-
-#[cfg(unix)]
-pub(super) fn local(seconds:u64)->Option<(String,String)> {
-    let time:libc::time_t=seconds.try_into().ok()?;
-    let mut out=std::mem::MaybeUninit::uninit();
-    let value=unsafe{
-        if libc::localtime_r(&time,out.as_mut_ptr()).is_null(){return None;}
-        out.assume_init()
-    };
-    Some((format!("{:02}.{:02}.{:04}",value.tm_mday,value.tm_mon+1,value.tm_year+1900),format!("{:02}:{:02}:{:02}",value.tm_hour,value.tm_min,value.tm_sec)))
-}
+pub(super) use super::region::timestamp as local;
 
 pub(super) fn clock(seconds: u64) -> String {
     local(seconds).map_or_else(||"—".into(),|(_,clock)|clock)

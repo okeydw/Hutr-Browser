@@ -14,6 +14,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 mod scenario_target;
+mod copilot;
 #[cfg(test)]
 #[path = "../../tests/unit/session_requests.rs"]
 mod session_requests;
@@ -313,12 +314,21 @@ impl Browser {
 
     #[cfg(test)]
     pub async fn start_isolated(command: std::process::Command, directory: &Path, media_directory: &Path, settings: &ProfileSettings) -> Result<Self> {
-        Self::start_isolated_locked(command, Self::lock_profile(directory)?, media_directory, settings).await
+        Self::start_isolated_locked(command, Self::lock_profile(directory)?, media_directory, settings, None, Default::default()).await
     }
 
-    pub(crate) async fn start_isolated_locked(mut command: std::process::Command, lock: File, media_directory: &Path, settings: &ProfileSettings) -> Result<Self> {
+    pub(crate) async fn start_isolated_locked(mut command: std::process::Command, lock: File, media_directory: &Path, settings: &ProfileSettings, bundle: Option<File>, services: crate::isolation::relay::Services) -> Result<Self> {
         use tokio::io::AsyncReadExt;
+        let relay = services.configure(&mut command);
+        if settings.virtual_media {
+            command.arg("--virtual-media");
+        }
         let mut sources = Vec::new();
+        if let Some(file) = bundle {
+            let size = file.metadata()?.len();
+            command.arg("--session-bytes").arg(size.to_string());
+            sources.push((tokio::fs::File::from_std(file), size));
+        }
         if let Some(emulation) = &settings.emulation {
             settings.validate()?;
             for (name, ext, _) in emulation.media_files() {
@@ -351,10 +361,16 @@ impl Browser {
         let startup = async {
             for (file, length) in sources {
                 let copied = timeout(Duration::from_secs(300), tokio::io::copy(&mut file.take(length), &mut output)).await
-                    .context("Истекло время передачи медиафайла")?.context("Не удалось передать медиафайл. Проверьте версию Hutr-Runtime")?;
-                ensure!(copied == length, "Файл media укорочен во время передачи");
+                    .context("Истекло время передачи файлов профиля")?.context("Не удалось передать файлы профиля. Проверьте версию Hutr-Runtime")?;
+                ensure!(copied == length, "Файл профиля укорочен во время передачи");
             }
-            Self::initialize(BrowserChild::Launcher(child), pipe_channel(input, output), lock, settings, None).await
+            let cdp = if relay {
+                let (reader, writer) = tokio::io::split(services.connect(input, output));
+                pipe_channel(reader, writer)
+            } else {
+                pipe_channel(input, output)
+            };
+            Self::initialize(BrowserChild::Launcher(child), cdp, lock, settings, None).await
         }.await;
         match startup {
             Ok(browser) => Ok(browser),
@@ -382,7 +398,7 @@ impl Browser {
             crate::workspace::prepare(root)?;
             crate::chromium_prefs::apply_with_folders(directory,settings,Some(root))?;
         }else{crate::chromium_prefs::apply(directory, settings)?;}
-        let mut extensions = privacy::create_extensions(&directory.join("hutr-extensions"), &settings.privacy.clone().unwrap_or_default(), scripts)?;
+        let mut extensions = privacy::create_extensions(&directory.join("hutr-extensions"), &settings.privacy.clone().unwrap_or_default(), settings.emulation.as_ref(), scripts)?;
         extensions.extend(privacy::content_rules(&directory.join("hutr-extensions"), settings)?);
         extensions.push(crate::chromium_prefs::search_extension(directory, settings,bookmarks)?);
         extensions.extend_from_slice(local_extensions);
@@ -393,6 +409,29 @@ impl Browser {
             command.arg("--enable-features=WebBluetooth");
         }
         if let Some(emulation) = &settings.emulation {
+            if let Some(cores) = emulation.cpu_cores {
+                command.arg(format!("--num-raster-threads={cores}"));
+            }
+            if let Some(name) = &emulation.device_name {
+                command.arg(format!("--device-name={name}"));
+            }
+            if emulation.disable_webgl {
+                command.arg("--disable-webgl");
+            }
+            let mut disabled_features = Vec::new();
+            if let Some(flags) = &emulation.launch_flags {
+                for flag in flags {
+                    if let Some(features) = flag.strip_prefix("--disable-blink-features=").filter(|_| emulation.disable_webgpu) {
+                        disabled_features.extend(features.split(',').filter(|feature| !feature.is_empty()));
+                    } else {
+                        command.arg(flag);
+                    }
+                }
+            }
+            if emulation.disable_webgpu {
+                disabled_features.push("WebGPU");
+                command.arg(format!("--disable-blink-features={}", disabled_features.join(",")));
+            }
             if emulation.media_files().next().is_some() {
                 settings.validate()?;
                 for (file, _, flag) in emulation.media_files() {
@@ -401,6 +440,9 @@ impl Browser {
                 }
                 command.arg("--use-fake-device-for-media-stream");
             }
+        }
+        if settings.virtual_media && !settings.emulation.as_ref().is_some_and(|e| e.media_files().next().is_some()) {
+            command.arg("--use-fake-device-for-media-stream");
         }
         command.arg(format!("--user-data-dir={}", directory.display()))
             .args(["--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--no-startup-window", "--profile-directory=Default"])
@@ -538,8 +580,12 @@ impl Browser {
         let changes = self.tab_changes.clone();
         let errors = self.errors.clone();
         tokio::spawn(async move {
-            let mut configuring = tokio::task::JoinSet::<(String, String, Vec<String>)>::new();
+            let mut configuring = tokio::task::JoinSet::<(Option<String>, String, Vec<String>)>::new();
             let mut pending = HashMap::new();
+            let script = (emulation.gpu_vendor.is_some() || emulation.gpu_renderer.is_some()
+                || emulation.logical_cores().is_some() || emulation.browser_memory().is_some()
+                || emulation.operating_system.is_some()
+                || emulation.disable_webgpu).then(|| Arc::<str>::from(privacy::emulation_script(&emulation)));
             let emulation = Arc::new(emulation);
             loop {
                 let message = tokio::select! {
@@ -548,8 +594,10 @@ impl Browser {
                         if let Some(Ok((target, session, failures))) = result {
                             if pending.remove(&session).is_some() {
                                 errors.lock().unwrap().extend(failures);
-                                tabs.lock().unwrap().insert(target, session);
-                                changes.send_replace(());
+                                if let Some(target) = target {
+                                    tabs.lock().unwrap().insert(target, session);
+                                    changes.send_replace(());
+                                }
                             }
                         }
                         continue;
@@ -564,22 +612,36 @@ impl Browser {
                 let params = &event["params"];
                 if let Some(viewer) = &viewer_tabs {
                     if let Some(method @ ("Target.attachedToTarget" | "Target.targetInfoChanged" | "Target.detachedFromTarget")) = event["method"].as_str() {
-                        viewer.lock().unwrap().update(method, params);
+                        if method == "Target.detachedFromTarget" || params["targetInfo"]["type"] == "page" {
+                            viewer.lock().unwrap().update(method, params);
+                        }
                     }
                 }
                 match event["method"].as_str() {
                     Some("Target.attachedToTarget") => {
                         let Some(session) = params["sessionId"].as_str() else { continue };
                         let Some(target) = params["targetInfo"]["targetId"].as_str() else { continue };
+                        let kind = params["targetInfo"]["type"].as_str().unwrap_or("page");
+                        let is_page = kind == "page";
+                        let is_worker = kind == "worker";
                         let target = target.to_owned();
                         let session = session.to_owned();
                         let key = session.clone();
                         let cdp = cdp.clone();
                         let emulation = emulation.clone();
+                        let script = script.clone();
                         let worker = configuring.spawn(async move {
-                            let mut failures = apply_emulation(&cdp, &session, &emulation).await;
+                            let mut failures = Vec::new();
+                            if is_page {
+                                failures = apply_emulation(&cdp, &session, &emulation).await;
+                            }
+                            if let Some(script) = script.as_deref() {
+                                if let Err(error) = attach_emulation(&cdp, &session, script, is_worker).await {
+                                    failures.push(format!("Не удалось применить эмуляцию Chromium: {error}"));
+                                }
+                            }
                             let resume = cdp.call(Some(&session), "Runtime.runIfWaitingForDebugger", json!({}));
-                            if cdp.dialogs.get().is_some() {
+                            if is_page && cdp.dialogs.get().is_some() {
                                 let (enabled, _) = tokio::join!(biased; cdp.enable_driver_page(&session), resume);
                                 if enabled.is_err() {
                                     failures.push("Не удалось включить диалоги WebDriver для вкладки".into());
@@ -587,7 +649,7 @@ impl Browser {
                             } else {
                                 let _ = resume.await;
                             }
-                            (target, session, failures)
+                            (is_page.then_some(target), session, failures)
                         });
                         pending.insert(key, worker);
                     }
@@ -1084,17 +1146,44 @@ fn normalize_cookie(input: Value) -> Result<Value> {
     Ok(result)
 }
 
+async fn attach_emulation(cdp: &Cdp, session: &str, script: &str, is_worker: bool) -> Result<()> {
+    if is_worker {
+        let value = cdp.call_with_timeout(Some(session), "Runtime.evaluate", json!({"expression":script}),
+            Duration::from_secs(5)).await?;
+        ensure!(value.get("exceptionDetails").is_none(), "Chromium отклонил эмуляцию воркера");
+        return Ok(());
+    }
+    cdp.call(Some(session), "Target.setAutoAttach", json!({
+        "autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true,
+        "filter":[{"type":"worker"},{"type":"iframe"},{"exclude":true}]
+    })).await?;
+    cdp.call(Some(session), "Page.addScriptToEvaluateOnNewDocument", json!({
+        "source":script,"runImmediately":true
+    })).await?;
+    Ok(())
+}
+
 async fn apply_emulation(cdp: &Cdp, session: &str, settings: &Emulation) -> Vec<String> {
     let mut commands = Vec::new();
-    if settings.user_agent.is_some() || settings.language.is_some() {
-        let mut user_agent = settings.user_agent.clone();
-        if user_agent.is_none() {
-            user_agent = cdp.call(None, "Browser.getVersion", json!({})).await.ok()
-                .and_then(|version| version["userAgent"].as_str().map(str::to_owned));
-        }
+    if settings.user_agent.is_some() || settings.language.is_some() || settings.operating_system.is_some() {
+        let browser = if settings.operating_system.is_some() || settings.user_agent.is_none() {
+            cdp.call(None, "Browser.getVersion", json!({})).await.unwrap_or_default()
+        } else {
+            Value::Null
+        };
+        let version = browser["product"].as_str().and_then(|product| product.split_once('/')).map(|(_, version)| version);
+        let major = version.and_then(|version| version.split('.').next());
+        let system_agent = settings.operating_system.zip(major).map(|(os, major)| os.user_agent(major));
+        let user_agent = settings.user_agent.as_deref().or(system_agent.as_deref()).or(browser["userAgent"].as_str());
         if let Some(user_agent) = user_agent {
             let mut params = json!({"userAgent":user_agent});
             if let Some(language) = &settings.language { params["acceptLanguage"] = json!(language); }
+            if let Some(os) = settings.operating_system {
+                params["platform"] = json!(os.platform());
+                if let Some((version, major)) = version.zip(major) {
+                    params["userAgentMetadata"] = os.client_hints(version, major, settings.cpu_architecture.as_deref(), settings.mobile);
+                }
+            }
             if let Some(metadata) = &settings.user_agent_metadata { params["userAgentMetadata"] = metadata.clone(); }
             commands.push(("Emulation.setUserAgentOverride", params));
         }
@@ -1125,7 +1214,7 @@ async fn apply_emulation(cdp: &Cdp, session: &str, settings: &Emulation) -> Vec<
     if settings.reduced_motion { media.push(json!({"name":"prefers-reduced-motion","value":"reduce"})); }
     if settings.forced_colors { media.push(json!({"name":"forced-colors","value":"active"})); }
     if !media.is_empty() { commands.push(("Emulation.setEmulatedMedia", json!({"features":media}))); }
-    if let Some(value) = settings.hardware_concurrency { commands.push(("Emulation.setHardwareConcurrencyOverride", json!({"hardwareConcurrency":value}))); }
+    if let Some(value) = settings.logical_cores() { commands.push(("Emulation.setHardwareConcurrencyOverride", json!({"hardwareConcurrency":value}))); }
     let mut errors = Vec::new();
     for (method, params) in commands {
         let target = (!method.starts_with("Browser.")).then_some(session);

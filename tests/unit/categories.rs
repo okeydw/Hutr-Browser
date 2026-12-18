@@ -26,7 +26,7 @@ fn categories_apply_to_profile_only_and_generate_rules() {
     assert_eq!(base, json!({"cleanUtm":true}));
     let privacy = serde_json::from_value(local.clone()).unwrap();
     let tmp = tempfile::tempdir().unwrap();
-    crate::privacy::create_extensions(tmp.path(), &privacy, &[]).unwrap();
+    crate::privacy::create_extensions(tmp.path(), &privacy, None, &[]).unwrap();
     for (folder, expected) in [("Trackers", "criteo.net"), ("UTM", "mc_cid")] {
         assert!(
             std::fs::read_to_string(tmp.path().join(folder).join("rules.json"))

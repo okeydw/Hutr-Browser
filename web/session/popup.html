@@ -10,6 +10,8 @@
   <script defer src="waveform.js"></script>
   <script defer src="library.js"></script>
   <script defer src="player.js"></script>
+  <script defer src="sources.js"></script>
+  <script defer src="keeper.js"></script>
 </head>
 <body class="popup">
   <header>
@@ -19,13 +21,23 @@
   <nav role="tablist" aria-label="Разделы">
     <button id="profile-tab" role="tab" aria-selected="true" aria-controls="profile-pane">Профиль</button>
     <button id="player-tab" role="tab" aria-selected="false" aria-controls="player-pane" tabindex="-1">Плеер</button>
+    <button id="sources-tab" role="tab" aria-selected="false" aria-controls="sources-pane" tabindex="-1">Источники</button>
+    <button id="keeper-tab" role="tab" aria-selected="false" aria-controls="keeper-pane" tabindex="-1">Пароли</button>
   </nav>
   <section id="profile-pane" role="tabpanel" aria-labelledby="profile-tab">
+    <time id="profile-clock" hidden></time>
     <p id="provider"></p>
     <div class="commands">
       <button data-page="start.html">Страница Hutr</button>
       <a class="diagnose" href="diagnostics.html" target="_blank" rel="noopener">Диагностика</a>
       <a class="diagnose" href="requests.html" target="_blank" rel="noopener">HTTP-запросы</a>
+      <details>
+        <summary>Группа вкладок MCP</summary>
+        <p>Выделите рабочие вкладки через Ctrl или Shift. Группа не даёт доступ агентам.</p>
+        <input id="agent-group-title" aria-label="Название группы" maxlength="40" value="Hutr MCP">
+        <button id="agent-group">Сгруппировать выделенные</button>
+        <p id="agent-group-status" role="status"></p>
+      </details>
       <details>
         <summary>Настройки Chromium</summary>
         <button data-page="chrome://downloads/">Загрузки профиля</button>
@@ -34,6 +46,45 @@
         <button data-page="chrome://settings/content/all">Данные и разрешения сайтов</button>
       </details>
     </div>
+  </section>
+  <section id="sources-pane" role="tabpanel" aria-labelledby="sources-tab" hidden>
+    <div class="source-preview">
+      <video id="source-preview" autoplay muted playsinline hidden></video>
+      <span id="source-placeholder">Выберите файл для трансляции</span>
+      <span id="source-status">Выключено</span>
+    </div>
+    <label for="source-camera">Виртуальная камера</label>
+    <select id="source-camera"></select>
+    <label for="source-mic">Виртуальный микрофон</label>
+    <select id="source-mic"></select>
+    <div class="source-level">
+      <meter id="source-meter" min="0" max="1" value="0" aria-label="Уровень звука"></meter>
+      <input id="source-volume" type="range" min="0" max="100" value="70" aria-label="Громкость выхода">
+      <output for="source-volume" id="source-percent">70%</output>
+    </div>
+    <div class="source-actions">
+      <button id="source-start" disabled>Запустить</button>
+      <button id="source-stop" disabled aria-label="Остановить" title="Остановить"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" stroke="none"/></svg></button>
+      <button id="source-show" disabled aria-label="Показать вкладку выхода" title="Показать вкладку выхода"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4 9 15M10 5H5v14h14v-5"/></svg></button>
+      <button id="source-add" title="Добавить в медиатеку" aria-label="Добавить в медиатеку"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg></button>
+      <input id="source-upload" type="file" accept="audio/*,video/*,.mov,.mp4,.webm,.mp3,.m4a,.wav" multiple hidden>
+    </div>
+    <p id="source-message" role="status"></p>
+    <p id="source-hint">Предпросмотр · Файлы повторяются до остановки.</p>
+  </section>
+  <section id="keeper-pane" role="tabpanel" aria-labelledby="keeper-tab" hidden>
+    <div class="keeper-card">
+      <strong><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 13a6 6 0 1 0-3-3L3 18v4h4v-3h3v-3z"/><circle cx="16" cy="7" r="1"/></svg>KeePass</strong>
+      <bdi id="keeper-site"></bdi>
+      <span id="keeper-status" role="status">Проверяем страницу…</span>
+    </div>
+    <div class="commands">
+      <button id="keeper-fill" disabled>Выбрать запись и заполнить</button>
+      <button id="keeper-shortcut" disabled>Показать ключ у поля на 20 секунд</button>
+      <button id="keeper-save" disabled>Новая запись для сайта</button>
+      <button id="keeper-update" disabled>Обновить пароль</button>
+    </div>
+    <p>Выбор записи и ввод пароля — в окне Hutr. Расширение не читает введённые пароли и не отправляет формы.</p>
   </section>
   <section id="player-pane" role="tabpanel" aria-labelledby="player-tab" hidden>
     <div class="transport">

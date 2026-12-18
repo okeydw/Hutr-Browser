@@ -1,6 +1,6 @@
 use super::Store;
 use crate::model::{Config, web_url};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -178,8 +178,7 @@ impl Store {
             let url=web_url(item.url.trim())?.to_string();
             ensure!(url.len()<=4096,"Ссылка длиннее 4096 байт");
             for id in &item.targets {
-                let profile=config.profiles.get(id).context("Профиль удалён")?;
-                ensure!(profile.settings.runtime==crate::model::ProfileRuntime::Local,"Закладки доступны локальным профилям");
+                ensure!(config.profiles.contains_key(id),"Профиль удалён");
             }
             db.execute("INSERT INTO bookmarks(id,title,url,targets,revision) VALUES(?1,?2,?3,?4,1) ON CONFLICT(id) DO UPDATE SET title=excluded.title,url=excluded.url,targets=excluded.targets,revision=revision+1",
                 params![key,title,url,serde_json::to_string(&item.targets)?])?;

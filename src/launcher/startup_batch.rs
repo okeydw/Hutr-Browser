@@ -83,10 +83,14 @@ impl Record {
             .flatten()
             .filter_map(Value::as_str)
             .collect::<Vec<_>>();
-        let offline = ids
+        let isolated = ids
             .iter()
             .filter(|&&id| profiles[id]["settings"]["runtime"] == "isolated")
             .count();
+        let offline = ids.iter().any(|&id| {
+            let settings = &profiles[id]["settings"];
+            settings["runtime"] == "isolated" && settings["isolatedInternet"] != true
+        });
         let open = ids
             .iter()
             .filter(|&&id| state["sessions"][id].is_object())
@@ -96,7 +100,7 @@ impl Record {
             for (index, (label, count)) in [
                 ("Выбрано", ids.len()),
                 ("Открыто", open),
-                ("Изолировано", offline),
+                ("Изолировано", isolated),
             ]
             .into_iter()
             .enumerate()
@@ -129,7 +133,7 @@ impl Record {
                 ui.colored_label(p.muted, format!("Ещё {}", ids.len() - 12));
             }
         });
-        let all_isolated = offline > 0 && offline == ids.len();
+        let all_isolated = isolated > 0 && isolated == ids.len();
         ui.separator();
         ui.columns(2, |cols| {
             let search = [("keep", "Текущий поисковик")];
@@ -181,7 +185,7 @@ impl Record {
             ui,
             "Стартовые страницы",
             &mut self.data["pages"],
-            if offline > 0 { &pages[..3] } else { &pages },
+            if offline { &pages[..3] } else { &pages },
         );
         if self.data["pages"] == "list" {
             ui.add(controls::Field::new(
@@ -191,10 +195,10 @@ impl Record {
                     .hint_text(theme::hint(p, "По одному адресу в строке")),
             ));
         }
-        if offline > 0 {
+        if offline {
             ui.colored_label(
                 p.muted,
-                "Изолированные профили запускаются без стартовых адресов.",
+                "Среди выбранных есть профили без сети. Им недоступны стартовые адреса.",
             );
         }
         ui.colored_label(p.muted, "Настройки применятся при следующем запуске.");

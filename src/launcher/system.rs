@@ -7,6 +7,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Default)]
 pub(super) struct SystemPanel {
+    pub(super) vm: vm::Panel,
+    sharing: Vec<crate::mcp::Share>,
+    choices: Vec<crate::mcp::Tab>,
+    loading: Option<(Uuid, mpsc::Receiver<Result<Vec<crate::mcp::Tab>>>)>,
     selection: Option<(Uuid, Options)>,
     packages: Option<Vec<(Uuid, String)>>,
     source: String,
@@ -109,6 +113,11 @@ impl SystemPanel {
     fn changed(&mut self, manager: &Manager, id: Uuid, old: Options, next: Options) {
         match manager.store.set_workspace(id, &old, &next) {
             Ok(()) => {
+                if !next.mcp {
+                    self.sharing.retain(|s| s.profile != id);
+                    self.loading = None;
+                    self.choices.clear();
+                }
                 self.selection = Some((id, next));
                 self.message = Some((true, "Настройки профиля сохранены".into()));
             }
@@ -130,7 +139,7 @@ impl SystemPanel {
     ) {
         let profiles = views::entries(&config["profiles"])
             .into_iter()
-            .filter(|(_, r)| r["settings"]["runtime"] != "isolated")
+            .filter(|(_, r)| tab == 6 || r["settings"]["runtime"] != "isolated")
             .collect::<Vec<_>>();
         let mut selected = self
             .selection
@@ -145,13 +154,13 @@ impl SystemPanel {
                 &id.to_string()[..8]
             )
         };
-        controls::caption(ui, "Локальный профиль");
+        controls::caption(ui, if tab == 6 { "Профиль для MCP" } else { "Локальный профиль" });
         controls::select("tools-profile")
             .width(ui.available_width())
             .selected_text(
                 selected
                     .map(label)
-                    .unwrap_or_else(|| "Создайте локальный профиль".into()),
+                    .unwrap_or_else(|| if tab == 6 { "Создайте профиль".into() } else { "Создайте локальный профиль".into() }),
             )
             .show_ui(ui, |ui| {
                 for (id, _) in &profiles {
@@ -160,6 +169,8 @@ impl SystemPanel {
             });
         let Some(id) = selected else { return };
         if self.selection.as_ref().map(|(key, _)| *key) != Some(id) {
+            self.choices.clear();
+            self.loading = None;
             self.selection = match app.store.workspace(id) {
                 Ok(options) => Some((id, options)),
                 Err(e) => {
@@ -262,7 +273,7 @@ impl SystemPanel {
             }
             _ => {
                 controls::check(ui, &mut next.mcp, "Показывать этот профиль клиентам MCP");
-                ui.colored_label(p.muted,"Клиент увидит имя, ID и время последнего запуска. Архив скрыт. Изменения действуют сразу.");
+                ui.colored_label(p.muted,"Клиент увидит имя, ID и время запуска. Управление вкладкой включается отдельно.");
             }
         }
         if next != old {
@@ -271,6 +282,26 @@ impl SystemPanel {
     }
 
     pub fn poll(&mut self, ctx: &Context) {
+        let active = self.sharing.len();
+        self.sharing.retain(|s| !s.finished());
+        if self.sharing.len() != active {
+            self.message = Some((true, "Совместный доступ завершён".into()));
+        }
+        if let Some((id,rx))=&self.loading {
+            let result=rx.try_recv();
+            if matches!(result,Err(mpsc::TryRecvError::Empty)) {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            } else {
+                if self.selection.as_ref().is_some_and(|(key,opt)|key==id && opt.mcp) {
+                    match result {
+                        Ok(Ok(tabs)) if !tabs.is_empty()=>self.choices=tabs,
+                        Ok(Err(err))=>self.message=Some((false,err.to_string())),
+                        _=>self.message=Some((false,"Откройте веб-страницу в выбранном профиле.".into())),
+                    }
+                }
+                self.loading=None;
+            }
+        }
         if let Some(rx) = &self.installing {
             match rx.try_recv() {
                 Ok(Ok(key)) => {
@@ -296,11 +327,95 @@ impl SystemPanel {
         }
     }
 
+    pub fn sharing_bar(&mut self, ctx:&Context,p:Palette) {
+        let Some(share)=self.sharing.first() else {return};
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        let left=1800u64.saturating_sub(share.started.elapsed().as_secs());
+        let mut stop=false;
+        TopBottomPanel::top("shared-tab-bar").show(ctx,|ui|{
+            ui.horizontal(|ui|{
+                stop=ui.neon_button("Остановить всех").clicked();
+                ui.colored_label(p.accent,format!("MCP · вкладок {} · до первого отключения {:02}:{:02}",self.sharing.len(),left/60,left%60));
+                let origins = self.sharing.iter().map(|s| s.tab.origin.as_str()).collect::<Vec<_>>().join("   ·   ");
+                ui.add(Label::new(origins).truncate());
+            });
+        });
+        if stop {self.sharing.clear(); self.message=Some((true,"Управление возвращено вам".into()));}
+    }
+
+    fn sharing_controls(&mut self,ui:&mut Ui,p:Palette,app:&Arc<Manager>,rt:&tokio::runtime::Handle,data:&Path,config:&Value){
+        if !self.sharing.is_empty() {
+            heading(ui,"Рабочие вкладки MCP",17.);
+            ui.label("Главному агенту доступны все разрешённые вкладки. Для отдельного агента скопируйте доступ из строки нужной вкладки. Ключи временные, передавайте их только доверенным клиентам.");
+            let mut stop=None;
+            for share in &self.sharing {
+                ui.separator();
+                ui.push_id(share.id, |ui| {
+                    let left=1800u64.saturating_sub(share.started.elapsed().as_secs());
+                    ui.horizontal_wrapped(|ui|{
+                        ui.strong(views::name(&config["profiles"][share.profile.to_string()]));
+                        ui.colored_label(p.accent,share.server_name());
+                        ui.label(format!("{:02}:{:02}",left/60,left%60));
+                        if ui.neon_button("Скопировать доступ").clicked() {
+                            match share.config(data) {
+                                Ok(value)=>{ui.ctx().copy_text(value); self.message=Some((true,format!("Скопировано · {}",share.server_name())));}
+                                Err(e)=>self.message=Some((false,e.to_string())),
+                            }
+                        }
+                        if ui.neon_button("Отключить").clicked(){stop=Some(share.id);}
+                    });
+                    ui.colored_label(p.muted,format!("{}  ·  {}",share.tab.origin,share.tab.title));
+                });
+            }
+            if let Some(id)=stop {self.sharing.retain(|s|s.id!=id);}
+            if !self.sharing.is_empty() && action(ui,"Скопировать для главного агента",p).clicked(){
+                match crate::mcp::Share::coordinator(data,&self.sharing){
+                    Ok(value)=>{ui.ctx().copy_text(value);self.message=Some((true,"Скопированы все активные разрешения".into()));}
+                    Err(e)=>self.message=Some((false,e.to_string())),
+                }
+            }
+        }
+        let Some((profile,options))=&self.selection else{return};
+        if !options.mcp {return}
+        let id=*profile;
+        ui.separator();
+        heading(ui,"Добавить рабочую вкладку",17.);
+        ui.label("Агенты могут переключаться на разрешённые вкладки, видеть содержимое и снимки, вводить текст и нажимать кнопки без подтверждения каждого действия. Доступ действует до 30 минут.");
+        if self.loading.is_some() {
+            ui.spinner();
+        } else if ui.neon_button("Показать открытые вкладки").clicked(){
+            self.choices.clear();
+            self.message=None;
+            let (tx,rx)=mpsc::channel();
+            self.loading=Some((id,rx));
+            let manager=app.clone();
+            let ctx=ui.ctx().clone();
+            rt.spawn(async move{let _=tx.send(manager.shared_tabs(id).await);ctx.request_repaint();});
+        }
+        let mut choice=None;
+        for tab in &self.choices {
+            ui.separator();
+            ui.push_id(&tab.target, |ui| ui.horizontal_wrapped(|ui|{
+                if self.sharing.iter().any(|s|s.matches(tab)){
+                    ui.colored_label(p.green,"Уже подключена");
+                }else if action(ui,"Разрешить доступ",p).clicked(){choice=Some(tab.clone());}
+                ui.strong(&tab.origin);
+                ui.label(&tab.title);
+            }));
+        }
+        if let Some(tab)=choice {
+            match crate::mcp::Share::start(app.clone(),id,tab,rt){
+                Ok(share)=>{self.sharing.push(share);self.message=Some((true,"Скопируйте доступ и переподключите MCP-клиент.".into()));}
+                Err(e)=>self.message=Some((false,e.to_string())),
+            }
+        }
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
         p: Palette,
-        app: &Manager,
+        app: &Arc<Manager>,
         config: &Value,
         data: &Path,
         tab: usize,
@@ -320,6 +435,12 @@ impl SystemPanel {
             if tab==6{
                 p.card().inner_margin(18).show(ui,|ui|{
                     ui.set_width(ui.available_width());
+                    self.sharing_controls(ui,p,app,rt,data,config);
+                    ui.separator();
+                    if !self.sharing.is_empty() {
+                        ui.colored_label(p.muted,"Главный агент распределяет задачи между вкладками. В одной вкладке команды идут по очереди. Закрытие вкладки или смена сайта завершает доступ.");
+                        return;
+                    }
                     let config = crate::mcp::config(data);
                     ui.horizontal_wrapped(|ui| {
                         heading(ui, "Подключение к ИИ через MCP", 18.);
@@ -333,7 +454,7 @@ impl SystemPanel {
                     ui.label("1. В клиенте с поддержкой MCP выберите модель и укажите ключ провайдера, если он нужен.");
                     ui.label("2. Скопируйте конфигурацию и добавьте сервер hutr в настройки MCP клиента (stdio).");
                     ui.label("3. Проверьте подключение в клиенте. Попросите показать версию Hutr или список разрешённых профилей.");
-                    ui.colored_label(p.muted, "Доступны только runtime_status и list_profiles. Клиент запускает Hutr в фоне, без открытия браузера.");
+                    ui.colored_label(p.muted, "Без разрешения на вкладку доступны только runtime_status и list_profiles.");
                     match config {
                         Ok(config) => {
                             ui.collapsing("Посмотреть JSON", |ui| {

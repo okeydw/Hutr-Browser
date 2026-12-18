@@ -166,7 +166,7 @@ def stage(platform, executable, output, local_archive=None, engine=None):
     print(f"Staged {platform} in {bundle}")
 
 
-def embed_engine(path, payload):
+def embed_engine(path, payload, resource="HUTR_CHROMIUM"):
     import ctypes as c
     from ctypes import wintypes as w
     kernel = c.WinDLL("kernel32", use_last_error=True)
@@ -183,7 +183,7 @@ def embed_engine(path, payload):
     if not handle:
         raise c.WinError(c.get_last_error())
     try:
-        if not update(handle, 10, "HUTR_CHROMIUM", 0, (c.c_char * len(payload)).from_buffer(payload), len(payload)):
+        if not update(handle, 10, resource, 0, (c.c_char * len(payload)).from_buffer(payload), len(payload)):
             raise c.WinError(c.get_last_error())
     except BaseException:
         end(handle, True)
@@ -228,24 +228,32 @@ def portable(stage_dir, output):
     with tempfile.TemporaryDirectory(prefix="portable-", dir=output) as temp:
         path = Path(temp) / "Hutr-Full-Portable.exe"
         shutil.copyfile(bundle / "hutr-browser.exe", path)
-        compressor = zlib.compressobj(5)
-        payload = bytearray(32)
         entries = list(windows_engine_files(bundle / "chromium"))
         entries.extend(portable_client_files(Path(temp)))
-        for item, name in entries:
-            encoded = name.encode("ascii")
-            payload.extend(compressor.compress(struct.pack("<H", len(encoded)) + encoded + struct.pack("<Q", item.stat().st_size)))
-            with item.open("rb") as file:
-                while block := file.read(1024 * 1024):
-                    payload.extend(compressor.compress(block))
-        payload.extend(compressor.compress(b"\0\0"))
-        payload.extend(compressor.flush())
-        payload[:32] = hashlib.sha256(memoryview(payload)[32:]).digest()
-        embed_engine(path, payload)
+        pack_resource(path, entries, "HUTR_CHROMIUM")
         with path.open("rb") as binary:
             digest = hashlib.file_digest(binary, "sha256").hexdigest()
         path.replace(output / path.name)
         print(f"{path.name} SHA-256 {digest}")
+
+
+def pack_resource(path, entries, resource):
+    compressor = zlib.compressobj(5)
+    payload = bytearray(32)
+    size = 0
+    for count, (item, name) in enumerate(entries, 1):
+        encoded = name.encode("ascii")
+        size += item.stat().st_size
+        if size > 1 << 30 or count > 512 or len(encoded) >= 256:
+            raise ValueError(f"Portable resource too large: {resource}")
+        payload.extend(compressor.compress(struct.pack("<H", len(encoded)) + encoded + struct.pack("<Q", item.stat().st_size)))
+        with item.open("rb") as file:
+            while block := file.read(1024 * 1024):
+                payload.extend(compressor.compress(block))
+    payload.extend(compressor.compress(b"\0\0"))
+    payload.extend(compressor.flush())
+    payload[:32] = hashlib.sha256(memoryview(payload)[32:]).digest()
+    embed_engine(path, payload, resource)
 
 
 def installer_path(platform, output):

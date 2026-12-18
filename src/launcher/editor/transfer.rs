@@ -105,8 +105,8 @@ impl Editor {
 
     fn apply_template(&mut self, settings: ProfileSettings) -> Result<()> {
         ensure!(
-            !self.isolated || settings.start_urls.as_ref().is_none_or(Vec::is_empty),
-            "В изолированном профиле недоступны стартовые адреса"
+            !self.isolated || self.internet || settings.start_urls.as_ref().is_none_or(Vec::is_empty),
+            "Для стартовых адресов включите интернет в профиле"
         );
         if let Some([w, h]) = settings.window_size {
             self.system_window = false;

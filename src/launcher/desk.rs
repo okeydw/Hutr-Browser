@@ -399,11 +399,11 @@ impl Panel {
         if self.links.is_none() {
             self.links = Some(m.store.bookmarks(None)?);
         }
-        ui.colored_label(p.muted,"Ссылки на стартовой странице Hutr. Изменения появятся при следующем запуске локального профиля.");
+        ui.colored_label(p.muted,"Ссылки на стартовой странице Hutr. Изменения появятся при следующем запуске профиля.");
         field(ui, p, &mut self.link.title, "Название закладки");
         field(ui, p, &mut self.link.url, "https://example.org");
         ui.horizontal_wrapped(|ui| {
-            controls::segment(ui, &mut self.scope, 0, "Все локальные");
+            controls::segment(ui, &mut self.scope, 0, "Все профили");
             controls::segment(
                 ui,
                 &mut self.scope,
@@ -488,7 +488,7 @@ impl Panel {
                 ui.colored_label(
                     p.muted,
                     if link.targets.is_empty() {
-                        "Все локальные".into()
+                        "Все профили".into()
                     } else {
                         format!("Профилей · {}", link.targets.len())
                     },

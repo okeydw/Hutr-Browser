@@ -82,6 +82,7 @@ async fn isolated_native_window() -> Result<()> {
         None,
         json!({"name":"Hutr QA","settings":{"runtime":"isolated","isolatedWindow":true}}),
     )?;
+    eprintln!("Disposable profile {id}");
     manager.start(id, false).await?;
     let progress = Arc::new(AtomicUsize::new(0));
     let app = Demo {

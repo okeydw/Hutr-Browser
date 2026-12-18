@@ -14,7 +14,8 @@ for (const tab of tabs) {
     tab.onkeydown = event => {
         if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
         event.preventDefault();
-        const target = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[1] : tabs.find(t => t !== tab);
+        const index = tabs.indexOf(tab) + (event.key === 'ArrowLeft' ? -1 : 1);
+        const target = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1) : tabs[(index + tabs.length) % tabs.length];
         target.click();
         target.focus();
     };

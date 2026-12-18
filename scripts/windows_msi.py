@@ -97,7 +97,8 @@ def write_package(bundle, work, dest, version):
         raise ValueError("Windows Installer expects a numeric major.minor.build version")
     if any(n > maximum for n,maximum in zip(map(int,version.split(".")),(255,255,65535))):
         raise ValueError("Windows Installer version out of range")
-    if {p.name for p in bundle.iterdir()} != {"LICENSE","hutr-browser.exe","chromium"}:
+    expected = {"LICENSE","hutr-browser.exe","chromium"}
+    if {p.name for p in bundle.iterdir()} != expected:
         raise ValueError("Unexpected contents in Windows stage")
     dirs = [("TARGETDIR","","SourceDir"),("LocalAppDataFolder","TARGETDIR","."),
             ("ProgramMenuFolder","TARGETDIR","."),("Programs","LocalAppDataFolder","Programs"),

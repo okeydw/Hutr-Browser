@@ -9,3 +9,4 @@ async function updateBadge() {
 
 chrome.runtime.onInstalled.addListener(updateBadge);
 chrome.runtime.onStartup.addListener(updateBadge);
+importScripts('keeper-worker.js');

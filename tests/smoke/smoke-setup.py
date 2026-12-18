@@ -67,11 +67,20 @@ def smoke(setup, stage):
         subprocess.run(command, executable=str(tool), check=True, timeout=240)
         installed = image / "Programs" / "Hutr Browser Full"
         manifest = inventory(installed)
-        if not manifest or manifest != inventory(stage / "Hutr Browser"):
-            raise AssertionError("The administrative image differs from the original application")
+        expected = inventory(stage / "Hutr Browser")
+        if not manifest or manifest != expected:
+            missing = sorted(expected.keys() - manifest.keys())
+            extra = sorted(manifest.keys() - expected.keys())
+            changed = sorted(k for k in expected.keys() & manifest.keys() if expected[k] != manifest[k])
+            raise AssertionError(f"MSI differs. Missing {missing[:8]}, extra {extra[:8]}, changed {changed[:8]}")
         if (installed / "LICENSE").read_bytes() != (root / "LICENSE").read_bytes():
             raise AssertionError("Unexpected Hutr MIT text")
-        if {f.name for f in installed.iterdir()} != {"chromium","hutr-browser.exe","LICENSE"}:
+        roots = {"chromium","hutr-browser.exe","LICENSE"}
+        if (stage / "Hutr Browser/vm").is_dir():
+            roots.add("vm")
+            for name in ("vmlinuz","guest.cpio.gz","qemu-system-x86_64.exe"):
+                assert (installed / "vm" / name).is_file()
+        if {f.name for f in installed.iterdir()} != roots:
             raise AssertionError("Unexpected installed files")
         launcher = installed / "hutr-browser.exe"
         env = os.environ.copy()

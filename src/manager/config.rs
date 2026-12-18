@@ -276,8 +276,8 @@ pub(super) fn put_preset(config: &mut Config, id: Uuid, preset: ProfileSettings)
         && config.presets.get(&id).is_some_and(|old| old.start_urls != preset.start_urls)
     {
         ensure!(!config.profiles.values().any(|profile| profile.preset_id == Some(id)
-            && profile.settings.runtime == ProfileRuntime::Isolated && profile.settings.start_urls.is_none()),
-            "Изолированные профили наследуют адреса этого пресета. Сначала выберите для них «Без стартовых адресов»");
+            && profile.settings.runtime == ProfileRuntime::Isolated && !profile.settings.isolated_internet && profile.settings.start_urls.is_none()),
+            "Профили без сети наследуют адреса этого пресета. Сначала выберите для них «Без стартовых адресов»");
     }
     config.presets.insert(id, preset);
     Ok(())

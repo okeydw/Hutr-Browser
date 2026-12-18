@@ -187,8 +187,9 @@ impl Store {
         let old=raw.map(|s|serde_json::from_str::<crate::workspace::Options>(&s)).transpose()?.unwrap_or_default();
         anyhow::ensure!(&old==expected,"Настройки уже изменились. Выберите профиль заново");
         let key=id.to_string();
-        let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM settings,json_each(settings.json,'$.profiles') p WHERE p.key=?1 AND COALESCE(json_extract(p.value,'$.settings.runtime'),'local')='local')",[&key],|r|r.get(0))?;
-        anyhow::ensure!(valid,"Локальный профиль не найден");
+        let runtime:Option<String>=tx.query_row("SELECT COALESCE(json_extract(p.value,'$.settings.runtime'),'local') FROM settings,json_each(settings.json,'$.profiles') p WHERE p.key=?1",[&key],|r|r.get(0)).optional()?;
+        anyhow::ensure!(runtime.is_some(),"Профиль не найден");
+        anyhow::ensure!(runtime.as_deref()==Some("local") || (!value.shared_folders && value.managed.is_none()),"Контейнер использует собственные папки и Chromium");
         tx.execute("INSERT INTO workspace_options(id,json) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET json=excluded.json",params![key,serde_json::to_string(value)?])?;
         tx.commit()?;
         self.1.send_replace(());

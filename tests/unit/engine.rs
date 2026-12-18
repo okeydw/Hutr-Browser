@@ -1,5 +1,91 @@
 use super::*;
 
+impl Browser {
+    pub(crate) async fn check_relay_blocked(&self, url: &str) -> Result<()> {
+        let tab = self.tab(None).await?;
+        let script = format!("fetch({}, {{cache:'no-store'}}).then(async r=>r.status===503 && (await r.text()).includes('waiting for proxy'))", json!(url));
+        ensure!(self.eval(&tab, &script, None).await? == true, "Gateway did not block the request");
+        Ok(())
+    }
+
+    pub(crate) async fn check_relay_page(&self, url: &str, title: &str) -> Result<()> {
+        let tab = self.tab(None).await?;
+        self.perform_navigation(&tab, Navigation::Get(url.into()), PageLoadStrategy::Normal, Duration::from_secs(10)).await?;
+        let actual = self.eval(&tab, "document.title", None).await?;
+        ensure!(actual == title, "Expected {title}, got {actual}");
+        Ok(())
+    }
+
+    pub(crate) async fn keeper_exchange(&self, id: uuid::Uuid, finish: bool) -> Result<()> {
+        let url = format!("chrome-extension://{}/start.html", crate::chromium_prefs::SESSION_EXTENSION_ID);
+        let start = self.matching_windows(Some(&url)).await?.into_iter().next().context("Start page missing")?;
+        let page = self.tab(Some(&start)).await?;
+        let worker = include_str!("../../web/session/keeper-worker.js");
+        let helpers = &worker[worker.find("async function keeperPost").unwrap()..worker.find("async function keeperFinish").unwrap()];
+        let script = format!(r#"(async()=>{{
+            {helpers}
+            const config = await keeperConnect(), id = '{id}', origin = 'https://example.test';
+            if (!{finish}) {{
+                await keeperPost(config, 'prompt', {{id, origin, fields:'login', action:'fill'}});
+                return (await (await keeperPost(config, 'result', id)).json()).waiting;
+            }}
+            const reply = await (await keeperPost(config, 'result', id)).json();
+            const additionalData = new TextEncoder().encode(id + '|' + origin);
+            const bytes = await crypto.subtle.decrypt({{name:'AES-GCM', iv:keeperDecode(reply.iv), additionalData}},
+                config.key, keeperDecode(reply.data));
+            const [user, pass] = JSON.parse(new TextDecoder().decode(bytes));
+            try {{ await keeperPost(config, 'result', id); return false; }}
+            catch (e) {{ return e.message === '410' && user === 'sample-user' && pass === 'sample-pass'; }}
+        }})()"#);
+        ensure!(self.eval(&page, &script, None).await? == true, "KeePass exchange failed");
+        Ok(())
+    }
+
+    pub(crate) async fn check_site_controls(&self) -> Result<()> {
+        let session = self.tab(None).await?;
+        let prefs = self.eval(&session, "Promise.all([navigator.language,navigator.doNotTrack,...['camera','microphone','geolocation'].map(async name=>(await navigator.permissions.query({name})).state)])", None).await?;
+        ensure!(prefs == json!(["de","1","denied","denied","denied"]), "Настройки Chromium {prefs}");
+        Ok(())
+    }
+
+    pub(crate) async fn check_session_ui(&self, label: &str) -> Result<()> {
+        let url = format!("chrome-extension://{}/start.html", crate::chromium_prefs::SESSION_EXTENSION_ID);
+        let start = self.matching_windows(Some(&url)).await?.into_iter().next().context("Start page missing")?;
+        let page = self.tab(Some(&start)).await?;
+        timeout(Duration::from_secs(10), async {
+            loop {
+                let ready = self.eval(&page, "document.querySelector('#query') && document.querySelector('#bookmarks a')?.textContent === 'QA' && document.querySelector('#profile').textContent", None).await?;
+                if ready == label { break; }
+                sleep(Duration::from_millis(100)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        }).await.context("Start page or bookmark missing")??;
+        let diagnostics = self.open_session_page(SessionPage::Diagnostics).await?;
+        ensure!(self.open_session_page(SessionPage::Diagnostics).await? == diagnostics);
+        let tab = self.tab(Some(&diagnostics)).await?;
+        let report = timeout(Duration::from_secs(15), async {
+            loop {
+                let summary = self.eval(&tab, "document.querySelector('#run:enabled') && [document.querySelector('#profile').textContent, document.querySelector('#summary').textContent, document.querySelectorAll('.fail').length]", None).await?;
+                if summary.is_array() { return Ok::<_, anyhow::Error>(summary); }
+                sleep(Duration::from_millis(100)).await;
+            }
+        }).await.context("Diagnostics did not finish")??;
+        ensure!(report == json!([label,"Пройдено 7 из 7",0]), "{report}");
+        ensure!(self.matching_windows(Some(&url)).await?.contains(&start));
+        eprintln!("{label}: start, bookmarks, diagnostics 7/7 and reuse OK");
+        timeout(Duration::from_secs(10), async {
+            loop {
+                if self.page_targets().await?.iter().any(|t| t["title"] == "Hutr Fixture MV3") {
+                    return Ok::<_, anyhow::Error>(());
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+        }).await.context("User extension failed to start")??;
+        eprintln!("{label}: assigned MV3 extension OK");
+        Ok(())
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires bundled Chromium"]
 async fn local_site_preferences_apply_in_chromium() -> Result<()> {
@@ -25,6 +111,68 @@ async fn local_site_preferences_apply_in_chromium() -> Result<()> {
     }.await;
     browser.stop().await;
     service.abort();
+    result
+}
+
+#[tokio::test]
+#[ignore = "requires bundled Chromium with unpacked extension support"]
+async fn graphics_emulation_in_blank_frames_and_blob_workers() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/", listener.local_addr()?);
+    let server = tokio::spawn(async move {
+        let page = axum::Router::new().route("/", axum::routing::get(|| async {
+            axum::response::Html("<!doctype html><body>Hutr graphics fixture</body>")
+        }));
+        let _ = axum::serve(listener, page).await;
+    });
+    let settings = ProfileSettings {
+        emulation: Some(Emulation {
+            gpu_renderer: Some("Hutr fixture renderer".into()),
+            color_scheme: Some("dark".into()),
+            disable_webgpu: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let browser = Browser::start(&find_chromium()?, &temp.path().join("profile"), temp.path(), &settings, &[], None, true).await?;
+    let result = async {
+        let tab = browser.tab(None).await?;
+        browser.perform_navigation(&tab, Navigation::Get(url), PageLoadStrategy::Normal, Duration::from_secs(8)).await?;
+        let actual = browser.eval(&tab, r#"(async () => {
+            function renderer(canvas) {
+                const gl = canvas.getContext('webgl2');
+                return gl?.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL);
+            }
+            const frame = document.body.appendChild(document.createElement('iframe'));
+            const child = frame.contentWindow;
+            const documentRenderer = renderer(document.createElement('canvas'));
+            const frameRenderer = renderer(child.document.createElement('canvas'));
+            const source = `${renderer.toString()};
+                function adapterCanBeConstructed() {
+                    if (typeof GPUAdapter !== 'function') return false;
+                    try { new GPUAdapter(); return true; }
+                    catch (error) { if (error instanceof TypeError) return false; throw error; }
+                }
+                postMessage([renderer(new OffscreenCanvas(8, 8)), 'gpu' in navigator, adapterCanBeConstructed()]);`;
+            const url = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
+            const worker = new child.Worker(url);
+            const workerResult = await new Promise((resolve, reject) => {
+                const deadline = setTimeout(() => reject(Error('Worker did not respond')), 5000);
+                worker.onmessage = event => { clearTimeout(deadline); resolve(event.data); };
+                worker.onerror = event => { clearTimeout(deadline); reject(Error(event.message)); };
+            }).finally(() => { worker.terminate(); URL.revokeObjectURL(url); });
+            return [hutr_emulation_config.disableWebgpu, hutr_emulation_config.colorScheme,
+                matchMedia('(prefers-color-scheme: dark)').matches, 'gpu' in navigator,
+                'gpu' in child.navigator, typeof GPUAdapter, typeof child.GPUAdapter,
+                documentRenderer, frameRenderer, workerResult];
+        })()"#, None).await?;
+        assert_eq!(actual, json!([true, "dark", true, false, false, "undefined", "undefined", "Hutr fixture renderer",
+            "Hutr fixture renderer", ["Hutr fixture renderer", false, false]]));
+        Ok::<_, anyhow::Error>(())
+    }.await;
+    browser.stop().await;
+    server.abort();
     result
 }
 
@@ -326,7 +474,7 @@ async fn pending_tab_does_not_block_another_tab() -> Result<()> {
         viewer_tabs: None,
         errors: Default::default(), driver_tab: Default::default(), driver_uploads: Default::default(), driver_frame: Default::default(), driver_timeouts: Default::default(),
         driver_context: None, tab_changes: watch::Sender::new(()), profile_lock: Mutex::new(None) };
-    browser.watch_tabs(Emulation { coordinates: Some([0.0, 0.0]), ..Default::default() });
+    browser.watch_tabs(Emulation { reduced_motion: true, ..Default::default() });
     timeout(Duration::from_secs(3), async {
         for name in ["slow", "ready"] {
             cdp.receive(json!({"method":"Target.attachedToTarget","params":{"sessionId":name,"targetInfo":{"targetId":name}}}));
@@ -584,6 +732,7 @@ async fn isolated_media_from_profile_files() -> Result<()> {
     let profile = temp.path().join("profile");
     let id = uuid::Uuid::new_v4();
     let origin = "https://hutr-media.test";
+    eprintln!("Disposable profile {id}");
     let url = format!("{origin}/capture");
     let tone = media.join("tone.wav");
     let valid_tone = std::fs::read(&tone)?;

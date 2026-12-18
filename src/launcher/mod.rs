@@ -18,6 +18,8 @@ mod options;
 mod passwords;
 mod profile_copy;
 mod records;
+mod region;
+pub(crate) use region::session_clock;
 mod scenario_values;
 mod screenshot;
 mod settings;
@@ -27,6 +29,8 @@ mod system;
 mod theme;
 mod views;
 mod viewer;
+mod vm;
+mod visual_choices;
 mod window;
 
 use crate::{
@@ -63,6 +67,7 @@ pub fn run(manager: Arc<Manager>, data: &Path, follow_parent: bool) -> Result<()
     let runtime = tokio::runtime::Handle::current();
     eframe::run_native("Hutr", options, Box::new(move |creation| {
         let ctx = creation.egui_ctx.clone();
+        manager.vault_requests.listen(&ctx);
         theme::system_fonts(&ctx);
         let mut changes = manager.store.changes();
         let mut events = manager.events.subscribe();
@@ -112,6 +117,7 @@ pub fn run(manager: Arc<Manager>, data: &Path, follow_parent: bool) -> Result<()
 #[derive(Default, PartialEq, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Preferences {
+    vm_directory: Option<PathBuf>,
     columns: desk::Columns,
     folder_pins: std::collections::BTreeSet<String>,
     light: bool,
@@ -446,6 +452,10 @@ impl eframe::App for Launcher {
 
 impl Launcher {
     fn draw(&mut self, ctx: &Context) {
+        self.draw_frame(ctx);
+    }
+
+    fn draw_frame(&mut self, ctx: &Context) {
         self.poll(ctx);
         if self.page != Page::Runs {
             self.screenshot = Default::default();
@@ -453,6 +463,13 @@ impl Launcher {
         self.catalog.poll(ctx);
         self.system.poll(ctx);
         if self.page!=Page::Settings || self.designer.tab!=7 {self.passwords.lock();}
+        if self.editor.is_none() && self.record.is_none() && !self.confirm_close
+            && self.passwords.receive(&self.manager.vault_requests) {
+            self.page = Page::Settings;
+            self.designer.tab = 7;
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
         self.background.poll(ctx);
         self.logo.poll(ctx);
         let before = self.prefs.clone();
@@ -463,6 +480,7 @@ impl Launcher {
         let palette = if self.designer.live {self.designer.sample(&self.prefs)} else {None}.unwrap_or_else(||self.designer.palette(&self.prefs));
         palette.apply(ctx);
         window::title_bar(ctx, palette,&self.logo,self.prefs.hide_logo);
+        self.system.sharing_bar(ctx,palette);
         if self.designer.expanded && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.designer.expanded = false;
         }

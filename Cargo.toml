@@ -23,6 +23,8 @@ license = "MIT"
 [dependencies]
 csv = "1.4"
 calamine = { version = "0.35", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+chrono-tz = "0.10"
 keepass = { version = "=0.18.9", features = ["save_kdbx4"] }
 zeroize = "1"
 hutr-sdk = { path = "crates/hutr-sdk", version = "1.0.0" }
@@ -54,6 +56,7 @@ url.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 webpki-roots = "1"
 zip = { version = "8.6", default-features = false, features = ["deflate-flate2"] }
+rand = "0.8"
 
 [target.'cfg(windows)'.dependencies]
 ab_glyph = "0.2"

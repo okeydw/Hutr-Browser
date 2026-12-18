@@ -81,6 +81,16 @@ pub struct ProfileSettings {
     pub runtime: ProfileRuntime,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub isolated_window: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub isolated_chromium: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub isolated_internet: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub isolated_gpu: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub isolated_nested: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub virtual_media: bool,
     pub start_urls: Option<Vec<String>>,
     pub proxy: Option<Binding>,
     pub privacy: Option<Privacy>,
@@ -123,6 +133,11 @@ impl ProfileSettings {
             name: profile.name.clone(),
             runtime: input.runtime,
             isolated_window: input.isolated_window,
+            isolated_chromium: input.isolated_chromium,
+            isolated_internet: input.isolated_internet,
+            isolated_gpu: input.isolated_gpu,
+            isolated_nested: input.isolated_nested,
+            virtual_media: input.virtual_media,
             start_urls: input.start_urls.clone().or(fallback.start_urls),
             proxy: input.proxy.clone().or(fallback.proxy),
             privacy: input.privacy.clone().or(fallback.privacy),
@@ -146,6 +161,9 @@ impl ProfileSettings {
             ensure!((200..=8192).contains(&width) && (200..=8192).contains(&height), "Размер окна вне допустимого диапазона");
         }
         ensure!(!self.isolated_window || self.runtime == ProfileRuntime::Isolated, "Оконный режим изоляции требует изолированный профиль");
+        ensure!(!self.isolated_chromium || self.isolated_window, "Для интерфейса Chromium включите оконный режим контейнера");
+        ensure!(!self.isolated_internet || self.runtime == ProfileRuntime::Isolated, "Сеть контейнера доступна только в изолированном профиле");
+        ensure!(!(self.isolated_gpu || self.isolated_nested) || self.isolated_chromium, "Для GPU и Weston выберите окно Chromium");
         if let Some(policy) = &self.privacy {
             policy.validate()?;
         }
@@ -212,11 +230,15 @@ pub enum Binding {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Emulation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operating_system: Option<BrowserOs>,
     pub user_agent: Option<String>,
     pub user_agent_metadata: Option<Value>,
     pub language: Option<String>,
     pub locale: Option<String>,
     pub timezone: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clock_format: Option<ClockFormat>,
     pub viewport: Option<[u32; 2]>,
     pub screen: Option<[u32; 2]>,
     pub scale: Option<f64>,
@@ -230,10 +252,70 @@ pub struct Emulation {
     pub reduced_motion: bool,
     pub forced_colors: bool,
     pub hardware_concurrency: Option<u32>,
+    pub device_memory: Option<f64>,
+    pub cpu_architecture: Option<String>,
+    pub cpu_cores: Option<u32>,
+    pub gpu_vendor: Option<String>,
+    pub gpu_renderer: Option<String>,
+    pub gpu_driver: Option<String>,
+    pub ram_gb: Option<u32>,
+    pub device_name: Option<String>,
     pub disable_webgl: bool,
+    pub disable_webgpu: bool,
     pub camera_file: Option<String>,
     pub microphone_file: Option<String>,
     pub bluetooth_devices: Option<Vec<BluetoothDevice>>,
+    pub fonts: Option<Vec<String>>,
+    pub mac_address: Option<String>,
+    pub blocked_ports: Option<Vec<u16>>,
+    pub launch_flags: Option<Vec<String>>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BrowserOs {
+    Windows,
+    Macos,
+    Linux,
+}
+
+impl BrowserOs {
+    pub(crate) fn platform(self) -> &'static str {
+        match self {
+            Self::Windows => "Win32",
+            Self::Macos => "MacIntel",
+            Self::Linux => "Linux x86_64",
+        }
+    }
+
+    pub(crate) fn user_agent(self, major: &str) -> String {
+        let platform = match self {
+            Self::Windows => "Windows NT 10.0; Win64; x64",
+            Self::Macos => "Macintosh; Intel Mac OS X 10_15_7",
+            Self::Linux => "X11; Linux x86_64",
+        };
+        format!("Mozilla/5.0 ({platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36")
+    }
+
+    pub(crate) fn client_hints(self, version: &str, major: &str, architecture: Option<&str>, mobile: bool) -> Value {
+        let (platform, platform_version) = match self {
+            Self::Windows => ("Windows", "10.0.0"),
+            Self::Macos => ("macOS", "10.15.7"),
+            Self::Linux => ("Linux", ""),
+        };
+        let (architecture, bitness) = match architecture {
+            Some("arm64" | "aarch64") => ("arm", "64"),
+            Some("arm" | "armv7l") => ("arm", "32"),
+            Some("x86" | "i386" | "i686") => ("x86", "32"),
+            _ => ("x86", "64"),
+        };
+        serde_json::json!({
+            "brands":[{"brand":"Chromium","version":major}],
+            "fullVersionList":[{"brand":"Chromium","version":version}],
+            "fullVersion":version,"platform":platform,"platformVersion":platform_version,
+            "architecture":architecture,"bitness":bitness,"model":"","mobile":mobile,"wow64":false,
+        })
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -255,7 +337,28 @@ pub struct BluetoothDevice {
     pub services: BTreeMap<Uuid, BTreeMap<Uuid, Vec<u8>>>,
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub enum ClockFormat {
+    #[serde(rename = "12h")]
+    Twelve,
+    #[serde(rename = "24h")]
+    TwentyFour,
+    #[serde(rename = "regional")]
+    Regional,
+}
+
 impl Emulation {
+    pub(crate) fn logical_cores(&self) -> Option<u32> {
+        self.hardware_concurrency.or(self.cpu_cores)
+    }
+
+    pub(crate) fn browser_memory(&self) -> Option<f64> {
+        self.device_memory.or_else(|| {
+            let ram = self.ram_gb?;
+            [32, 16, 8, 4, 2, 1].into_iter().find(|&bucket| ram >= bucket).map(f64::from)
+        })
+    }
+
     pub fn media_files(&self) -> impl Iterator<Item = (&str, &str, &str)> {
         [
             (self.camera_file.as_deref(), "y4m", "--use-file-for-fake-video-capture"),
@@ -314,7 +417,7 @@ impl Emulation {
         if let Some(value) = &self.color_scheme {
             ensure!(matches!(value.as_str(), "light" | "dark"), "Допустимы темы light и dark");
         }
-        if let Some(count) = self.hardware_concurrency {
+        if let Some(count) = self.logical_cores() {
             ensure!((1..=256).contains(&count), "Некорректное число процессоров");
         }
         Ok(())

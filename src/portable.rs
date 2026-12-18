@@ -68,7 +68,14 @@ fn verify_client(clients: PathBuf) -> Result<PathBuf> {
 }
 
 pub(crate) fn detect() -> Result<Option<Runtime>> {
-    let name = "HUTR_CHROMIUM\0".encode_utf16().collect::<Vec<_>>();
+    Ok(resource("HUTR_CHROMIUM\0")?.map(|payload| Runtime {
+        payload,
+        directory: Arc::default(),
+    }))
+}
+
+fn resource(name: &str) -> Result<Option<&'static [u8]>> {
+    let name = name.encode_utf16().collect::<Vec<_>>();
     let data = unsafe {
         let module = GetModuleHandleW(std::ptr::null());
         ensure!(!module.is_null(), "Не удалось открыть приложение");
@@ -86,13 +93,14 @@ pub(crate) fn detect() -> Result<Option<Runtime>> {
         ensure!(!ptr.is_null(), "Повреждён ресурс Chromium");
         std::slice::from_raw_parts(ptr.cast::<u8>(), length)
     };
-    Ok(Some(Runtime {
-        payload: data,
-        directory: Arc::default(),
-    }))
+    Ok(Some(data))
 }
 
 fn extract(data: &[u8]) -> Result<TempDir> {
+    unpack(data, "chrome.exe")
+}
+
+fn unpack(data: &[u8], required: &str) -> Result<TempDir> {
     let (checksum, payload) = data
         .split_at_checked(32)
         .context("Неполный комплект Portable")?;
@@ -121,7 +129,7 @@ fn extract(data: &[u8]) -> Result<TempDir> {
                 && !part.ends_with(['.', ' '])
                 && part
                     .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"_.- ".contains(&c))),
+                    .all(|c| c.is_ascii_alphanumeric() || b"_.-+ ".contains(&c))),
             "Некорректное имя файла Chromium"
         );
         let mut size = [0; 8];
@@ -142,8 +150,8 @@ fn extract(data: &[u8]) -> Result<TempDir> {
         "Лишние данные в комплекте Chromium"
     );
     ensure!(
-        temp.path().join("chrome.exe").is_file(),
-        "Не найден встроенный Chromium"
+        temp.path().join(required).is_file(),
+        "Не найден компонент Portable · {required}"
     );
     Ok(temp)
 }

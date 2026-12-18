@@ -4,6 +4,8 @@ const mediaLibrary = (() => {
     const root = document.getElementById('media-library');
     const popup = document.body.classList.contains('popup');
     const channel = new BroadcastChannel('hutr-library');
+    const read = id => transaction('data', 'readonly', tx => tx.objectStore('data').get(id));
+    if (!root) return {read, channel};
     const node = (tag, cls, text = '') => {
         const el = document.createElement(tag);
         el.className = cls;
@@ -91,7 +93,7 @@ const mediaLibrary = (() => {
         const token = ++generation;
         report('');
         try {
-            const data = await transaction('data', 'readonly', tx => tx.objectStore('data').get(track.id));
+            const data = await read(track.id);
             if (token !== generation) return;
             if (!data) {
                 render();
@@ -198,6 +200,7 @@ const mediaLibrary = (() => {
             empty.hidden = tracks.length > 0;
             list.hidden = !tracks.length;
             root.dataset.ready = 'true';
+            root.dispatchEvent(new CustomEvent('catalog', {detail: tracks}));
         } catch {
             report('Медиатека недоступна. Проверьте разрешение на хранение данных.', true);
         }
@@ -271,5 +274,14 @@ const mediaLibrary = (() => {
         stopPreview();
     });
     render();
-    return {save, connect(select, remove) { selectTrack = select; removeTrack = remove; }};
+    async function add(file) {
+        const {kind,duration} = await inspect(file);
+        const id = identify(file, kind);
+        await store(file, kind, duration, id);
+        channel.postMessage({updated:true});
+        await render();
+        return {id,kind};
+    }
+    const catalog = () => transaction('tracks', 'readonly', tx => tx.objectStore('tracks').getAll());
+    return {save, add, catalog, channel, connect(select, remove) { selectTrack = select; removeTrack = remove; }};
 })();

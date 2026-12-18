@@ -310,6 +310,7 @@ async fn batch_start_native_and_isolated() -> Result<()> {
         None,
         json!({"name":"Guest batch test","settings":{"runtime":"isolated"}}),
     )?;
+    eprintln!("Disposable profile {isolated}");
     let mut panel = Panel::new(&manager, dir.path(), 1200., 700., false, Page::Profiles)?;
     theme::system_fonts(&panel.ctx);
     panel.app.selected.extend([local, isolated]);

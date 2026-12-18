@@ -35,14 +35,16 @@ keyring=/usr/share/keyrings/debian-archive-keyring.gpg
 asset_hooks=()
 case "$kind" in
     wsl)
-        packages=ca-certificates,containerd,runc,rootlesskit,uidmap,util-linux,slirp4netns,passwd,systemd,systemd-sysv,dbus,dbus-user-session,libpam-systemd,python3-minimal,python3
+        packages=ca-certificates,containerd,runc,rootlesskit,uidmap,util-linux,slirp4netns,passwd,systemd,systemd-sysv,dbus,dbus-user-session,libpam-systemd,python3-minimal,python3,weston,waypipe,iproute2,nftables,libgl1-mesa-dri,libegl-mesa0,libgles2,libgl1
         asset_hooks=(--customize-hook='upload ./hutr-containerd.service /usr/lib/systemd/system/hutr-containerd.service'
                      --customize-hook='upload ./hutr-containerd.toml /etc/hutr/containerd.toml'
                      --customize-hook='chmod 0644 "$1/usr/lib/systemd/system/hutr-containerd.service" "$1/etc/hutr/containerd.toml"')
-        for asset in isolated-session.py hutr_containerd.py chromium-seccomp.py import-isolated-image.py start-delegated-runtime.sh; do
+        packages+=,pipewire-bin,pipewire-pulse,wireplumber,pulseaudio-utils,gstreamer1.0-pipewire,gstreamer1.0-tools,gstreamer1.0-plugins-base,python3-dbus,python3-gi
+        for asset in isolated-session.py hutr_containerd.py hutr_graphics.py hutr_network.py hutr_addons.py hutr_preferences.py hutr_relay.py hutr_media.py media-layer.py chromium-seccomp.py import-isolated-image.py start-delegated-runtime.sh; do
             asset_hooks+=("--customize-hook=upload ./$asset /usr/lib/hutr/$asset")
         done
         asset_hooks+=(--customize-hook='chmod 0644 "$1"/usr/lib/hutr/*.py "$1"/usr/lib/hutr/start-delegated-runtime.sh')
+        asset_hooks+=(--customize-hook='chroot "$1" python3 -IB /usr/lib/hutr/media-layer.py /usr/lib/hutr/media-layer')
         hook='set -eu
         root=$1
         touch "$root/etc/subuid" "$root/etc/subgid"

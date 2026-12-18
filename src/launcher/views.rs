@@ -248,6 +248,10 @@ impl Launcher {
                 if self.page==Page::Profiles && !in_archive && ui.add_enabled(self.job.is_none(), GlowButton::new("Управление")).clicked(){
                     self.desk.open(if empty{3}else{0},None);
                 }
+                if self.page==Page::Profiles && !in_archive && !narrow && ui.neon_button("Изоляция").clicked(){
+                    self.page=Page::Settings;
+                    self.designer.tab=8;
+                }
                 if icons::button(ui, p, icons::Icon::Refresh).clicked() {
                     self.sync();
                     if self.page == Page::Extensions { self.extensions.reload(); }
@@ -518,9 +522,7 @@ impl Launcher {
                     ));
                 }
                 if ui.available_width()<408. {ui.end_row();}
-                let local = self.selected.iter().all(|id| config["profiles"][id.to_string()]["settings"]["runtime"] != "isolated");
-                if ui.add_enabled(local, GlowButton::new("Расширения"))
-                    .on_disabled_hover_text("Выберите только локальные профили")
+                if ui.add_enabled(!self.selected.is_empty(), GlowButton::new("Расширения"))
                     .on_hover_text("Включить или отключить отдельные расширения в выбранных профилях")
                     .clicked()
                 {
@@ -707,8 +709,8 @@ impl Launcher {
                             if ui.neon_button(text).clicked(){self.desk.open(tab,Some(id));ui.close_menu();}
                         }
                     });
-                    if let Some((date,time)) = item["lastLaunch"].as_u64().and_then(journal::local) {
-                        label.on_hover_text(format!("Последний запуск · {date}  {time}"));
+                    if label.hovered() {
+                        label.on_hover_text(region::profile_hint(item, &config["presets"]));
                     }
                     if !tiles {
                         for (column,width) in self.prefs.columns.0.into_iter().zip([ProfileColumns::RUNTIME,cols.preset]){
@@ -738,7 +740,17 @@ impl Launcher {
                 }
                 ui.spacing_mut().interact_size.y = 21.;
                 library::details(ui, p, item, if tiles { 0. } else { ProfileColumns::LEAD }, if tiles { &[] } else { &self.prefs.columns.0 });
-                if session["isolatedWindow"] == true && ui.neon_link("К окну профиля").clicked() {
+                if session["isolatedChromium"] == true {
+                    let route = match session["route"].as_str() {
+                        Some("direct") => "напрямую",
+                        Some("ready") => "прокси",
+                        Some("waiting_proxy") => "ожидание прокси",
+                        Some("tunnel") => "VPN",
+                        Some("tunnel_down") => "VPN отключён",
+                        _ => "офлайн",
+                    };
+                    ui.colored_label(p.muted, format!("Окно Chromium · {route}"));
+                } else if session["isolatedWindow"] == true && ui.neon_link("К окну профиля").clicked() {
                     self.viewers.focus(ui.ctx(), id);
                 }
                 if let Some(action) = library::activity(ui, p, id, &self.state) {
@@ -895,6 +907,11 @@ impl Launcher {
                                             Some(Record::from_saved(kind, id, item, &self.state));
                                     }
                                     match kind {
+                                        Kind::Tunnel if self.state["missingCredentials"]["tunnels"][id.to_string()] == true => {
+                                            if ui.neon_button("Ввести ключ").clicked() {
+                                                edit = Some(Record::from_saved(kind, id, item, &self.state));
+                                            }
+                                        }
                                         Kind::Scenario => {
                                             let active = self.state["sessions"]
                                                 .as_object()

@@ -107,7 +107,7 @@ pub(super) fn detect(text: &str, persist: bool) -> Result<(Rpc, String)> {
 
 pub(super) struct Draft {
     pub import: bool,
-    pub persist: bool,
+    pub persist: Option<bool>,
     pub missing: bool,
     auth: bool,
     had_auth: bool,
@@ -198,8 +198,23 @@ pub(super) fn parse_link(raw: &str, persist: bool) -> Result<Value> {
 }
 
 impl Draft {
+    pub fn remember(&self, vpn: bool) -> bool {
+        self.persist.unwrap_or(vpn && cfg!(any(windows, target_os = "linux")))
+    }
+
+    pub fn vpn_import(text: &str) -> bool {
+        if subscription::is_link(text) {
+            return true;
+        }
+        !text.trim().is_empty() && text.lines().map(str::trim).filter(|s| !s.is_empty()).all(|s| {
+            s.split_once("://").is_some_and(|(scheme, _)| {
+                matches!(scheme.to_ascii_lowercase().as_str(), "vless" | "hysteria2" | "hy2")
+            })
+        })
+    }
+
     fn fill(&mut self, data: &mut Value) -> Result<()> {
-        let mut item = parse_link(&self.secret, self.persist)?;
+        let mut item = parse_link(&self.secret, self.remember(true))?;
         let map = item.as_object_mut().unwrap();
         self.secret = map.remove("secret").unwrap().as_str().unwrap().to_owned();
         map.remove("persist");
@@ -212,7 +227,7 @@ impl Draft {
         let auth = data["username"].is_string();
         Self {
             import: false,
-            persist: false,
+            persist: None,
             missing: false,
             auth,
             had_auth: auth,
@@ -230,23 +245,30 @@ impl Draft {
         super::super::revision(&(self.persist, self.auth, &self.port, !self.secret.is_empty()))
     }
 
-    pub fn storage(&mut self, ui: &mut Ui, enabled: bool) {
+    pub fn storage(&mut self, ui: &mut Ui, enabled: bool, vpn: bool) {
+        let mut persist = self.remember(vpn);
         ui.add_enabled_ui(enabled, |ui| {
-            controls::check(
-                ui,
-                &mut self.persist,
-                "Запомнить в системном хранилище между запусками",
-            )
-            .on_disabled_hover_text("Для смены режима хранения введите новый пароль или ключ")
-            .on_hover_text(
-                "Без этой опции новые пароли и ключи остаются в памяти до выхода из Hutr",
-            );
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Хранение");
+                let saved = controls::segment(ui, &mut persist, true, "В системе");
+                let temporary = controls::segment(ui, &mut persist, false, "До выхода");
+                if saved.clicked() || temporary.clicked() {
+                    self.persist = Some(persist);
+                }
+            });
+        });
+        ui.small(if !enabled {
+            "Чтобы изменить хранение, введите новый ключ или пароль."
+        } else if persist {
+            "Ключи и пароли сохранятся в системном хранилище текущего пользователя."
+        } else {
+            "После выхода из Hutr ключи и пароли потребуется ввести заново."
         });
     }
 
-    fn password(&mut self, ui: &mut Ui, p: Palette, label: &str, replace: bool) -> bool {
+    fn password(&mut self, ui: &mut Ui, p: Palette, label: &str, replace: bool, vpn: bool) -> bool {
         let mut changed = false;
-        if self.missing {
+        if self.missing && self.secret.is_empty() {
             ui.colored_label(
                 p.red,
                 "Временные данные удалены при выходе. Введите их заново.",
@@ -282,7 +304,7 @@ impl Draft {
                 self.visible = !self.visible;
             }
         });
-        self.storage(ui, !replace || !self.secret.is_empty());
+        self.storage(ui, !replace || !self.secret.is_empty(), vpn);
         changed
     }
 
@@ -355,6 +377,7 @@ impl Draft {
                         "Пароль"
                     },
                     self.had_auth,
+                    false,
                 );
             } else if self.had_auth {
                 ui.colored_label(
@@ -389,7 +412,7 @@ impl Draft {
                 "UUID VLESS"
             };
             let changed =
-                self.password(ui, p, &format!("Ключ VPN · {expected} или ссылка"), editing);
+                self.password(ui, p, &format!("Ключ VPN · {expected} или ссылка"), editing, true);
             if changed
                 && ["vless://", "hy2://", "hysteria2://"]
                     .iter()
@@ -457,7 +480,7 @@ impl Draft {
             item
         };
         if value["password"].is_string() || value["secret"].is_string() {
-            value["persist"] = json!(self.persist);
+            value["persist"] = json!(self.remember(kind == Kind::Tunnel));
         }
         Ok(Rpc::Save {
             entity: kind.fields().1.into(),

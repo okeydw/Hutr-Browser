@@ -139,10 +139,14 @@ impl Manager {
                 if let Some(window) = changes.isolated_window {
                     ensure!(profile.settings.runtime == ProfileRuntime::Isolated, "Для смены режима окна выберите только изолированные профили");
                     profile.settings.isolated_window = window;
+                    profile.settings.isolated_chromium &= window;
+                    profile.settings.isolated_gpu &= window;
+                    profile.settings.isolated_nested &= window;
                 }
                 apply_changes(&mut profile.settings, changes);
                 if changes.start_urls.is_some()
                     && profile.settings.runtime == ProfileRuntime::Isolated
+                    && !profile.settings.isolated_internet
                 {
                     let preset = profile.preset_id.and_then(|key| config.presets.get(&key));
                     let pages = profile
@@ -152,7 +156,7 @@ impl Manager {
                         .or_else(|| preset?.start_urls.as_ref());
                     ensure!(
                         pages.is_none_or(Vec::is_empty),
-                        "Для изолированных профилей выберите запуск без стартовых адресов"
+                        "Для профилей без сети выберите запуск без стартовых адресов"
                     );
                 }
             }
