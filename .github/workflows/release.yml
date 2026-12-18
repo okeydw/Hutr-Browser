@@ -71,11 +71,46 @@ jobs:
           sed -E 's/^([0-9a-f]{64}) [*]/\1  /; s/\r$//' SHA256SUMS-* | LC_ALL=C sort | diff -u SHA256SUMS -
           mkdir ../assets
           cp SHA256SUMS "${files[@]}" ../assets/
+      - name: Include verified VM packages
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import re
+          import subprocess
+          from pathlib import Path
+
+          catalog = json.loads(Path("packaging/vm-packages.json").read_text(encoding="utf-8"))
+          source = catalog["version"]
+          if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", source):
+              raise ValueError(f"Invalid VM source release: {source}")
+          packages = {"guest": "hutr-vm-guest-amd64", "windows": "hutr-vm-qemu-windows-amd64"}
+          assets = Path("assets")
+          checksums = []
+          for kind, name in packages.items():
+              expected = catalog[kind]
+              if expected["name"] != name:
+                  raise ValueError(f"Unexpected VM package name: {expected['name']}")
+              archive = assets / f"{name}.zip"
+              subprocess.run(["gh", "release", "download", source, "--pattern", archive.name,
+                              "--dir", str(assets)], check=True)
+              with archive.open("rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+              if archive.stat().st_size != expected["size"] or digest != expected["sha256"]:
+                  raise ValueError(f"VM package does not match the catalog: {archive.name}")
+              checksums.append(f"{digest}  {archive.name}\n")
+          with (assets / "SHA256SUMS").open("a", encoding="ascii") as output:
+              output.writelines(checksums)
+          PY
+          cd assets
+          LC_ALL=C sort -o SHA256SUMS SHA256SUMS
+          sha256sum --strict -c SHA256SUMS
       - name: Publish individual downloads
         run: |
           set -euo pipefail
           options=()
           if [[ "$TAG" == *-* ]]; then options+=(--prerelease); fi
           gh release create "$TAG" assets/* --verify-tag --title "Hutr Browser $TAG" --notes-file "$RUNNER_TEMP/notes.md" "${options[@]}"
-          gh release view "$TAG" --json isDraft,assets --jq 'select(.isDraft == false and (.assets | length) == 13) | .assets[].name' | tee "$RUNNER_TEMP/published"
-          test "$(wc -l < "$RUNNER_TEMP/published")" = 13
+          gh release view "$TAG" --json isDraft,assets --jq 'select(.isDraft == false and (.assets | length) == 15) | .assets[].name' | tee "$RUNNER_TEMP/published"
+          test "$(wc -l < "$RUNNER_TEMP/published")" = 15
