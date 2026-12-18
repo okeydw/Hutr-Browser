@@ -13,23 +13,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.platforms.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: platforms
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          from pathlib import Path
+
+          runners = {
+              "windows-x86_64": ("windows-latest", "hutr-browser.exe"),
+              "linux-x86_64": ("ubuntu-22.04", "hutr-browser"),
+              "linux-aarch64": ("ubuntu-22.04-arm", "hutr-browser"),
+          }
+          selected = Path("packaging/release-platforms.txt").read_text().splitlines()
+          if not selected or len(selected) != len(set(selected)) or set(selected) - runners.keys():
+              raise ValueError(f"Invalid release platform selection: {selected}")
+          matrix = [{"platform": name, "os": runners[name][0], "exe": runners[name][1]}
+                    for name in selected]
+          print("matrix=" + json.dumps({"include": matrix}))
+          PY
   package:
+    needs: plan
     name: Full ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            platform: windows-x86_64
-            exe: hutr-browser.exe
-          - os: ubuntu-22.04
-            platform: linux-x86_64
-            exe: hutr-browser
-          - os: ubuntu-22.04-arm
-            platform: linux-aarch64
-            exe: hutr-browser
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       PLATFORM: ${{ matrix.platform }}
       EXE: ${{ matrix.exe }}

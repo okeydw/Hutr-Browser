@@ -53,20 +53,34 @@ jobs:
         run: |
           set -euo pipefail
           version=${TAG#v}
+          mapfile -t platforms < <(tr -d '\r' < packaging/release-platforms.txt)
           mkdir dist
-          for platform in windows-x86_64 linux-x86_64 linux-aarch64; do
+          for platform in "${platforms[@]}"; do
             gh run download "$BUILD_RUN" --name "Hutr-Full-$version-$platform" --dir dist
           done
           cd dist
-          for platform in windows-x86_64 linux-x86_64 linux-aarch64; do
+          files=()
+          for platform in "${platforms[@]}"; do
             sha256sum --strict -c "SHA256SUMS-$platform"
-          done
-          files=("Hutr-Full_${version}_x64.msi" "Hutr-Full_${version}_x64-setup.exe" "Hutr-Full_${version}_x64-portable.exe" "hutr-browser-$version-x86_64.flatpak")
-          for arch in x86_64 aarch64; do
-            deb=amd64
-            if [[ "$arch" == aarch64 ]]; then deb=arm64; fi
+            case "$platform" in
+              windows-x86_64)
+                files+=("Hutr-Full_${version}_x64.msi" "Hutr-Full_${version}_x64-setup.exe" "Hutr-Full_${version}_x64-portable.exe")
+                continue
+                ;;
+              linux-x86_64)
+                arch=x86_64
+                deb=amd64
+                files+=("hutr-browser-$version-$arch.flatpak")
+                ;;
+              linux-aarch64)
+                arch=aarch64
+                deb=arm64
+                ;;
+              *) exit 1 ;;
+            esac
             files+=("Hutr-Full-$version-$arch.run" "Hutr-Full-$version-$arch.AppImage" "hutr-browser-$version-1.$arch.rpm" "hutr-browser_${version}_$deb.deb")
           done
+          test "${#files[@]}" -gt 0
           sha256sum -- "${files[@]}" | LC_ALL=C sort > SHA256SUMS
           sed -E 's/^([0-9a-f]{64}) [*]/\1  /; s/\r$//' SHA256SUMS-* | LC_ALL=C sort | diff -u SHA256SUMS -
           mkdir ../assets
@@ -112,5 +126,5 @@ jobs:
           options=()
           if [[ "$TAG" == *-* ]]; then options+=(--prerelease); fi
           gh release create "$TAG" assets/* --verify-tag --title "Hutr Browser $TAG" --notes-file "$RUNNER_TEMP/notes.md" "${options[@]}"
-          gh release view "$TAG" --json isDraft,assets --jq 'select(.isDraft == false and (.assets | length) == 15) | .assets[].name' | tee "$RUNNER_TEMP/published"
-          test "$(wc -l < "$RUNNER_TEMP/published")" = 15
+          gh release view "$TAG" --json isDraft,assets --jq 'select(.isDraft == false) | .assets[].name' | LC_ALL=C sort > "$RUNNER_TEMP/published"
+          printf '%s\n' assets/* | sed 's|^assets/||' | LC_ALL=C sort | diff -u - "$RUNNER_TEMP/published"

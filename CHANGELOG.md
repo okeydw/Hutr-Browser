@@ -6,7 +6,7 @@
 - Изолированные профили получили виртуальную камеру и микрофон, а также новые настройки окна и запуска.
 - В настройках изоляции появился запуск одноразовой VM с Chromium. Архивы гостевой системы и QEMU для Windows доступны в файлах релиза.
 - Добавлено руководство по SDK и подключению клиентов MCP.
-- Для Windows x64 доступны Portable, Setup и MSI. Для Linux x64 и ARM64 доступны DEB, RPM, AppImage и RUN. Linux x64 также получает Flatpak.
+- Релиз включает Portable, Setup и MSI для Windows x64 и DEB, RPM, AppImage, RUN и Flatpak для Linux x64.
 
 ## v1.0.0
 
