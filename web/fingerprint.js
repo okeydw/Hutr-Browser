@@ -125,7 +125,7 @@
 
     if (config.webrtcMode) {
         const blockRtc = function() { throw new DOMException('WebRTC disabled', 'NotAllowedError'); };
-        
+
         if (config.webrtcMode === 'disabled') {
             Object.defineProperty(globalThis, 'RTCPeerConnection', { value: blockRtc, configurable: true });
             Object.defineProperty(globalThis, 'webkitRTCPeerConnection', { value: blockRtc, configurable: true });
@@ -154,7 +154,7 @@
                 };
                 globalThis.RTCPeerConnection.prototype = OrigPC.prototype;
             }
-            
+
             const OrigWebKitPC = globalThis.webkitRTCPeerConnection;
             if (OrigWebKitPC) {
                 globalThis.webkitRTCPeerConnection = function(...args) {

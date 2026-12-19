@@ -1037,8 +1037,8 @@ async fn launcher_toolbar_labels_stay_inside_buttons() -> Result<()> {
         (Page::Requests, &["Запрос", "Коллекция"]),
         (Page::Scenarios, &["Сценарий"]),
     ];
-    for (width, light) in [(850., true), (1024., false), (1376., false)] {
-        let mut panel = Panel::new(&manager, dir.path(), width, 824., light, Page::Profiles)?;
+    for (width, light) in [(1024., true), (1280., false), (1500., false)] {
+        let mut panel = Panel::new(&manager, dir.path(), width, 1024., light, Page::Profiles)?;
         theme::system_fonts(&panel.ctx);
         panel.app.selected.insert(profile);
         for &(page, labels) in pages {

@@ -16,7 +16,7 @@ uuid = { version = "1", features = ["serde"] }
 
 [package]
 name = "hutr-browser"
-version = "1.4.0"
+version = "1.4.1"
 edition.workspace = true
 license = "MIT"
 
@@ -27,7 +27,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chrono-tz = "0.10"
 keepass = { version = "=0.18.9", features = ["save_kdbx4"] }
 zeroize = "1"
-hutr-sdk = { path = "crates/hutr-sdk", version = "1.4.0" }
+hutr-sdk = { path = "crates/hutr-sdk", version = "1.4.1" }
 anyhow.workspace = true
 axum = { version = "0.8", features = ["json"] }
 base64 = "0.22"
