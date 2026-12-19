@@ -75,8 +75,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends libdbus-1-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev libx11-dev libxi-dev libgtk-3-dev libnss3 libgbm1 libxss1 libxtst6 libcups2 libdrm2 libxcomposite1 libxrandr2 libxdamage1 libatk-bridge2.0-0 rpm squashfs-tools desktop-file-utils zsync flatpak
       - name: Compile release
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup override set stable
+          if [[ "$PLATFORM" == "windows-x86_64" ]]; then
+            rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+            rustup override set stable-x86_64-pc-windows-msvc
+          else
+            rustup toolchain install stable --profile minimal
+            rustup override set stable
+          fi
           cargo build --locked --release --bin hutr-browser
       - name: Verify and stage Chromium
         run: python scripts/package.py stage "$PLATFORM" "target/release/$EXE" package
