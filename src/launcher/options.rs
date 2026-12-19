@@ -1,5 +1,6 @@
 use super::views::{entries, name};
 use super::*;
+use crate::presets::get_preset;
 use rand;
 use serde_json::json;
 
@@ -398,7 +399,22 @@ fn emulation(ui: &mut Ui, p: Palette, data: &mut Value) {
                 }
             });
         if selected != current {
+            let os = match selected {
+                "windows" => Some(crate::model::BrowserOs::Windows),
+                "macos" => Some(crate::model::BrowserOs::Macos),
+                "linux" => Some(crate::model::BrowserOs::Linux),
+                _ => None,
+            };
             data["operatingSystem"] = json!((!selected.is_empty()).then_some(selected));
+            if let Some(os) = os {
+                let preset = get_preset(os);
+                data["userAgent"] = json!(preset.user_agent);
+                data["gpuVendor"] = json!(preset.gpu_vendor);
+                data["gpuRenderer"] = json!(preset.gpu_renderer);
+                data["deviceName"] = json!(preset.device_name);
+                data["hardwareConcurrency"] = json!(preset.hardware_concurrency);
+                data["deviceMemory"] = json!(preset.ram_gb);
+            }
         }
         if ui.neon_button("Случайное железо").clicked() {
             let hw = [
@@ -409,6 +425,10 @@ fn emulation(ui: &mut Ui, p: Palette, data: &mut Value) {
             let choice = &hw[rand::random::<usize>() % hw.len()];
             for (k, v) in choice.as_object().unwrap() { data[k] = v.clone(); }
             data["deviceMemory"] = Value::Null;
+            // Также включаем антидетект-настройки и генерируем seed
+            data["canvasNoise"] = json!(true);
+            data["audioNoise"] = json!(true);
+            data["noiseSeed"] = json!(rand::random::<u64>());
         }
     });
 
@@ -456,6 +476,32 @@ fn emulation(ui: &mut Ui, p: Palette, data: &mut Value) {
     ui.strong("Дополнительно");
     toggle(ui, data, "disableWebgl", "Отключить WebGL");
     toggle(ui, data, "disableWebgpu", "Отключить WebGPU");
+
+    ui.add_space(12.);
+    ui.strong("Антидетект: Canvas и Audio");
+    toggle(ui, data, "canvasNoise", "Canvas Noise (шум в getImageData / toDataURL)");
+    toggle(ui, data, "audioNoise", "Audio Noise (шум в AudioBuffer / AnalyserNode)");
+    ui.add_space(8.);
+    numeric_field(ui, p, data, "noiseSeed", "Noise Seed (число для детерминированного шума)", "123456789");
+    ui.colored_label(p.muted, "Один и тот же seed даёт стабильный отпечаток профиля. Пусто — случайный при каждом запуске.");
+
+    ui.add_space(12.);
+    ui.strong("WebRTC Политика");
+    let webrtc_options = [("real", "Реальный (как в браузере)"), ("disabled", "Отключить WebRTC"), ("proxy_only", "Только через прокси (убрать host-кандидаты)")];
+    let current = data["webrtcMode"].as_str().unwrap_or("real");
+    let mut selected = current;
+    let label = webrtc_options.iter().find(|(v, _)| *v == current).map_or(webrtc_options[0].1, |(_, l)| *l);
+    controls::select("webrtc-picker")
+        .width(ui.available_width())
+        .selected_text(label)
+        .show_ui(ui, |ui| {
+            for (value, label) in webrtc_options {
+                controls::option(ui, &mut selected, value, label);
+            }
+        });
+    if selected != current {
+        data["webrtcMode"] = json!(selected);
+    }
 }
 
 fn coordinates(ui: &mut Ui, p: Palette, data: &mut Value) {
@@ -522,6 +568,11 @@ pub(super) fn normalize_emulation(data: &mut Value) -> Result<()> {
     for key in ["userAgent", "cameraFile", "microphoneFile", "cpuArchitecture", "deviceName", "gpuVendor", "gpuRenderer", "gpuDriver", "macAddress"] {
         if data[key].as_str().is_some_and(|text| text.trim().is_empty()) { data[key] = Value::Null; }
     }
+    for key in ["canvasNoise", "audioNoise", "disableWebgl", "disableWebgpu"] {
+        if data[key].is_null() { data[key] = json!(false); }
+    }
+    if data["noiseSeed"].is_null() { data["noiseSeed"] = Value::Null; }
+    if data["webrtcMode"].is_null() { data["webrtcMode"] = json!("real"); }
     Ok(())
 }
 

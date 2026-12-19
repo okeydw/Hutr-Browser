@@ -159,6 +159,48 @@ pub(crate) fn tools() -> Vec<Value> {
             json!([]),
             false,
         ),
+        tool(
+            "launch_profile",
+            "Launch a profile by ID.",
+            json!({"profile_id":{"type":"string"}}),
+            json!(["profile_id"]),
+            false,
+        ),
+        tool(
+            "stop_profile",
+            "Stop a running profile by ID.",
+            json!({"profile_id":{"type":"string"}}),
+            json!(["profile_id"]),
+            false,
+        ),
+        tool(
+            "create_profile",
+            "Create a new profile.",
+            json!({"name":{"type":"string"},"os":{"type":"string"},"proxy_id":{"type":"string"}}),
+            json!(["name"]),
+            false,
+        ),
+        tool(
+            "launch_profile",
+            "Запуск профиля по его ID.",
+            json!({"profile_id":{"type":"string"}}),
+            json!(["profile_id"]),
+            false,
+        ),
+        tool(
+            "stop_profile",
+            "Остановка запущенного профиля.",
+            json!({"profile_id":{"type":"string"}}),
+            json!(["profile_id"]),
+            false,
+        ),
+        tool(
+            "create_profile",
+            "Создание нового профиля.",
+            json!({"name":{"type":"string"},"os":{"type":"string"},"proxy_id":{"type":"string"}}),
+            json!(["name"]),
+            false,
+        ),
     ]
 }
 

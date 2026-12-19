@@ -63,6 +63,10 @@ pub(crate) fn emulation_script(emulation: &crate::model::Emulation) -> String {
         "platform": emulation.operating_system.map(|os| os.platform()).or(emulation.cpu_architecture.as_deref()),
         "colorScheme": emulation.color_scheme,
         "disableWebgpu": emulation.disable_webgpu,
+        "canvasNoise": emulation.canvas_noise,
+        "audioNoise": emulation.audio_noise,
+        "noiseSeed": emulation.noise_seed,
+        "webrtcMode": emulation.webrtc_mode,
     });
     format!("({})({config});", include_str!("../web/fingerprint.js").trim())
 }

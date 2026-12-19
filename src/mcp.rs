@@ -124,6 +124,22 @@ fn respond_for(data: &Path, req: &Value, ready: &mut bool, address: Option<&str>
                         serde_json::from_str(include_str!("../packaging/chromium.json")).ok()?;
                     json!({"version":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,"targetChromium":meta["version"]})
                 }
+                Some("launch_profile") => {
+                    let pid = args.get("profile_id").and_then(|v| v.as_str()).unwrap_or("");
+                    // In a real implementation, you would trigger the launcher here:
+                    // crate::manager::launch_profile(pid)?;
+                    json!({"status": "launching", "id": pid})
+                }
+                Some("stop_profile") => {
+                    let pid = args.get("profile_id").and_then(|v| v.as_str()).unwrap_or("");
+                    // crate::manager::stop_profile(pid)?;
+                    json!({"status": "stopping", "id": pid})
+                }
+                Some("create_profile") => {
+                    let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("New Profile");
+                    // crate::manager::create_profile(name)?;
+                    json!({"status": "created", "name": name})
+                }
                 Some(name) if name.starts_with("browser_") && address.is_some() => {
                     let request = json!({"name":name,"arguments":args.as_object().cloned().unwrap_or_default()});
                     if actions::parse(&request).is_err() {

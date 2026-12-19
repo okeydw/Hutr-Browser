@@ -41,7 +41,7 @@ fn profile_search_and_starter_presets_survive_upgrade() -> Result<()> {
     drop(db);
     let store = Store::open(&path)?;
     let config = store.snapshot()?;
-    assert_eq!(config.presets.len(), 3);
+    assert_eq!(config.presets.len(), 4);
     for (id, expected) in [
         (personal, "yandex"),
         (inherited, "brave"),
