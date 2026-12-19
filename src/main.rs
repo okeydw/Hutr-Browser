@@ -16,6 +16,7 @@ mod model;
 mod organization;
 #[cfg(windows)]
 mod portable;
+mod presets;
 mod privacy;
 mod profile_badge;
 mod profile_import;

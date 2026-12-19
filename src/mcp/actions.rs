@@ -61,21 +61,6 @@ pub(crate) enum Action {
         text: String,
     },
     BrowserRelease {},
-    BrowserEval {
-        script: String,
-    },
-    LaunchProfile {
-        profile_id: String,
-    },
-    StopProfile {
-        profile_id: String,
-    },
-    CreateProfile {
-        name: String,
-        os: Option<String>,
-        proxy_id: Option<String>,
-        fingerprint: Option<Value>,
-    },
 }
 
 #[derive(Default, Deserialize)]

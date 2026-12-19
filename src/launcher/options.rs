@@ -395,27 +395,26 @@ fn emulation(ui: &mut Ui, p: Palette, data: &mut Value) {
             .selected_text(label)
             .show_ui(ui, |ui| {
                 for (value, label) in os_options {
-                    if controls::option(ui, &mut selected, value, label).changed() {
-                        if !value.is_empty() {
-                            let os = match value {
-                                "windows" => crate::model::BrowserOs::Windows,
-                                "macos" => crate::model::BrowserOs::Macos,
-                                "linux" => crate::model::BrowserOs::Linux,
-                                _ => unreachable!(),
-                            };
-                            let preset = get_preset(os);
-                            data["userAgent"] = json!(preset.user_agent);
-                            data["gpuVendor"] = json!(preset.gpu_vendor);
-                            data["gpuRenderer"] = json!(preset.gpu_renderer);
-                            data["deviceName"] = json!(preset.device_name);
-                            data["hardwareConcurrency"] = json!(preset.hardware_concurrency);
-                            data["deviceMemory"] = json!(preset.ram_gb);
-                        }
-                    }
+                    controls::option(ui, &mut selected, value, label);
                 }
             });
         if selected != current {
+            let os = match selected {
+                "windows" => Some(crate::model::BrowserOs::Windows),
+                "macos" => Some(crate::model::BrowserOs::Macos),
+                "linux" => Some(crate::model::BrowserOs::Linux),
+                _ => None,
+            };
             data["operatingSystem"] = json!((!selected.is_empty()).then_some(selected));
+            if let Some(os) = os {
+                let preset = get_preset(os);
+                data["userAgent"] = json!(preset.user_agent);
+                data["gpuVendor"] = json!(preset.gpu_vendor);
+                data["gpuRenderer"] = json!(preset.gpu_renderer);
+                data["deviceName"] = json!(preset.device_name);
+                data["hardwareConcurrency"] = json!(preset.hardware_concurrency);
+                data["deviceMemory"] = json!(preset.ram_gb);
+            }
         }
         if ui.neon_button("Случайное железо").clicked() {
             let hw = [

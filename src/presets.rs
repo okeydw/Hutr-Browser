@@ -1,5 +1,4 @@
-use crate::model::{Emulation, BrowserOs, GeolocationOptions};
-use serde_json::json;
+use crate::model::{BrowserOs, Emulation};
 
 pub fn get_preset(os: BrowserOs) -> Emulation {
     match os {
