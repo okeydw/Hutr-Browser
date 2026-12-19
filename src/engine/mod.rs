@@ -456,9 +456,7 @@ impl Browser {
         if let Some(address) = gateway {
             command.arg(format!("--proxy-server=http://{address}"))
                 .args(["--proxy-bypass-list=<-loopback>", "--disable-quic"]);
-            if matches!(settings.proxy, Some(crate::model::Binding::Tunnel(_))) {
-                command.arg("--webrtc-ip-handling-policy=disable_non_proxied_udp");
-            }
+            command.arg("--webrtc-ip-handling-policy=disable_non_proxied_udp");
         } else {
             command.arg("--no-proxy-server");
         }

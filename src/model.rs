@@ -262,6 +262,9 @@ pub struct Emulation {
     pub device_name: Option<String>,
     pub disable_webgl: bool,
     pub disable_webgpu: bool,
+    pub canvas_noise: bool,
+    pub audio_noise: bool,
+    pub noise_seed: Option<u64>,
     pub camera_file: Option<String>,
     pub microphone_file: Option<String>,
     pub bluetooth_devices: Option<Vec<BluetoothDevice>>,
@@ -269,6 +272,8 @@ pub struct Emulation {
     pub mac_address: Option<String>,
     pub blocked_ports: Option<Vec<u16>>,
     pub launch_flags: Option<Vec<String>>,
+    #[serde(rename = "webrtcMode")]
+    pub webrtc_mode: Option<String>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
