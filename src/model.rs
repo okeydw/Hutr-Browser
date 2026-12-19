@@ -118,11 +118,32 @@ impl ProfileSettings {
         }
     }
 
-    pub fn starter_presets() -> [Self; 2] {
-        [
+    pub fn starter_presets() -> Vec<Self> {
+        let anonymous_emulation = Emulation {
+            operating_system: Some(BrowserOs::Windows),
+            user_agent: Some("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36".into()),
+            hardware_concurrency: Some(4),
+            ram_gb: Some(8),
+            gpu_vendor: Some("Google Inc. (Intel)".into()),
+            gpu_renderer: Some("ANGLE (Intel, Intel(R) UHD Graphics 630, OpenGL 4.5)".into()),
+            canvas_noise: true,
+            audio_noise: true,
+            noise_seed: Some(123456789),
+            webrtc_mode: Some("proxy_only".into()),
+            ..Emulation::default()
+        };
+        vec![
             Self { name: "Повседневная работа".into(), search_engine: Some(SearchEngine::Duckduckgo), ..Self::default() },
             Self { name: "Исследования".into(), search_engine: Some(SearchEngine::Brave), window_size: Some([1440, 900]),
                 privacy: Some(Privacy { clean_utm: true, clean_click_ids: true, ..Privacy::default() }), ..Self::default() },
+            Self {
+                name: "Анонимный".into(),
+                search_engine: Some(SearchEngine::Duckduckgo),
+                window_size: Some([1920, 1080]),
+                emulation: Some(anonymous_emulation),
+                privacy: Some(Privacy { block_trackers: true, clean_utm: true, clean_click_ids: true, ..Privacy::default() }),
+                ..Self::default()
+            },
         ]
     }
 
