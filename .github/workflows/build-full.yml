@@ -31,6 +31,7 @@ jobs:
               "windows-x86_64": ("windows-latest", "hutr-browser.exe"),
               "linux-x86_64": ("ubuntu-22.04", "hutr-browser"),
               "linux-aarch64": ("ubuntu-22.04-arm", "hutr-browser"),
+              "macos-aarch64": ("macos-latest", "hutr-browser"),
           }
           selected = Path("packaging/release-platforms.txt").read_text().splitlines()
           if not selected or len(selected) != len(set(selected)) or set(selected) - runners.keys():
@@ -86,6 +87,9 @@ jobs:
             rustup override set stable
           fi
           cargo build --locked --release --bin hutr-browser
+          if [[ "$PLATFORM" == "macos-aarch64" ]]; then
+            ./scripts/install-macos-runtime.sh
+          fi
       - name: Verify and stage Chromium
         run: python scripts/package.py stage "$PLATFORM" "target/release/$EXE" package
       - name: Windows MSI, Setup and Portable
