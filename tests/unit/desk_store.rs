@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::Profile;
+use hutr_core::model::Profile;
 use std::path::Path;
 
 const FIRST: Uuid = Uuid::from_u128(1);
@@ -16,6 +16,10 @@ fn seeded_store(path: &Path) -> Result<Store> {
                     name: id.to_string(),
                     preset_id: None,
                     settings: Default::default(),
+                    password_lock: None,
+                    disposable: false,
+                    icon: None,
+                    icon_color: None,
                 },
             );
         }

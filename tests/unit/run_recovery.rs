@@ -1,5 +1,5 @@
 use super::*;
-use hutr_browser::sdk::{JournalFilter, RunSnapshot, RunState};
+use hutr_sdk::{JournalFilter, RunSnapshot, RunState};
 
 fn marker(manager: &Manager, profile: Uuid, scenario: Uuid, run: Uuid) -> Result<std::fs::File> {
     std::fs::create_dir_all(manager.data.join("profiles").join(profile.to_string()))?;

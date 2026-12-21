@@ -41,7 +41,8 @@ def desktop(socket, stopping, gpu):
 
 
 def gpu_files():
-    lib = Path("/usr/lib/x86_64-linux-gnu")
+    gnu_dir = "aarch64-linux-gnu" if os.uname().machine == "aarch64" else "x86_64-linux-gnu"
+    lib = Path(f"/usr/lib/{gnu_dir}")
     wsl = Path("/dev/dxg").is_char_device()
     files = [lib / name for name in ("libEGL.so.1", "libEGL_mesa.so.0", "libGL.so.1", "libGLESv2.so.2",
                                       "libGLX.so.0", "libGLdispatch.so.0", "libgbm.so.1")]
@@ -62,7 +63,7 @@ def gpu_files():
         files.extend((lib / "dri").glob("*_dri.so"))
     require(all(p.is_file() for p in files), "Нет компонентов ускорения Mesa. Проверьте драйверы или отключите GPU")
     deps = subprocess.check_output(["/usr/bin/ldd", *[str(p) for p in files if p.is_relative_to(lib)]], text=True)
-    for name in re.findall(r"=> /(?:usr/)?lib/x86_64-linux-gnu/([\w.+-]+) ", deps):
+    for name in re.findall(rf"=> /(?:usr/)?lib/{re.escape(gnu_dir)}/([\w.+-]+) ", deps):
         if not name.startswith(("libc.", "libpthread.", "libm.", "libdl.", "librt.", "ld-linux")):
             files.append(lib / name)
     return device, sorted(set(files))

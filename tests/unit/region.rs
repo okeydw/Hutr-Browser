@@ -72,7 +72,7 @@ fn region_dialog_apply_cancel_and_reset() {
 fn catalog_and_offsets() {
     assert_eq!(
         cities().len(),
-        include_str!("../../src/launcher/assets/cities.tsv")
+        include_str!("../../crates/hutr-ui/src/assets/cities.tsv")
             .lines()
             .count()
     );
@@ -92,7 +92,7 @@ fn catalog_and_offsets() {
 
 #[test]
 fn profile_clocks_survive_reload_and_do_not_change_the_preset() {
-    use crate::model::{Profile, ProfileSettings};
+    use hutr_core::model::{Profile, ProfileSettings};
     use serde_json::json;
     let preset: ProfileSettings = serde_json::from_value(json!({
         "emulation": {"timezone":"Asia/Omsk", "clockFormat":"24h", "colorScheme":"dark"}

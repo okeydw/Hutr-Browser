@@ -106,27 +106,21 @@ impl eframe::App for Preview {
                     0 => {
                         self.launcher.page=Page::Extensions;
                         let root=self.launcher.path.parent().unwrap();
-                        let mut library=crate::extensions::Library::default();
+                        let mut library=hutr_fingerprint::extensions::Library::default();
                         let id=views::entries(&self.launcher.state["config"]["profiles"])[0].0;
                         for (title,permissions) in [("Палитра",json!(["activeTab"])),("Заметки",json!(["storage"]))] {
                             let folder=root.join(title);
                             std::fs::create_dir_all(&folder).unwrap();
                             let data=json!({"name":title,"manifest_version":3,"version":"1.0","permissions":permissions});
                             std::fs::write(folder.join("manifest.json"),serde_json::to_vec(&data).unwrap()).unwrap();
-                            library.add(crate::extensions::Extension::inspect(&folder).unwrap()).unwrap();
+                            library.add(hutr_fingerprint::extensions::Extension::inspect(&folder).unwrap()).unwrap();
                         }
                         library.0[0].profiles.insert(id);
                         library.save(root).unwrap();
                         self.launcher.extensions.reload();
                     }
                     1 => {
-                        self.launcher.page=Page::Requests;
-                        let mut record=records::Record::new(records::Kind::Request,Some(Uuid::new_v4()),
-                            &json!({"name":"Создать заметку","request":{"method":"POST","url":"https://example.test/notes",
-                            "headers":[["Content-Type","application/json"]],"body":"{\n  \"title\": \"Планы\"\n}"}}));
-                        record.response=Some(json!({"status":201,"durationMs":26,"headers":[["content-type","application/json"]],"body":"{\"id\": 101}"}));
-                        self.launcher.form=FormState::new(record.revision());
-                        self.launcher.record=Some(record);
+                        self.launcher.page = Page::Cookies;
                     }
                     2 => {
                         self.launcher.page=Page::Connections;

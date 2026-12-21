@@ -1,0 +1,51 @@
+[package]
+name = "hutr-launcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+bytes.workspace = true
+dirs.workspace = true
+flate2.workspace = true
+fs2.workspace = true
+futures-util.workspace = true
+http-body-util.workspace = true
+hutr-core.workspace = true
+hutr-fingerprint.workspace = true
+hutr-proxy.workspace = true
+hutr-sdk.workspace = true
+hutr-store.workspace = true
+hutr-vault.workspace = true
+image.workspace = true
+mime_guess.workspace = true
+percent-encoding.workspace = true
+rand.workspace = true
+reqwest = { workspace = true, features = ["rustls-tls", "socks"] }
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+url.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+zip.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+ab_glyph.workspace = true
+epaint_default_fonts.workspace = true
+windows-sys.workspace = true
+windows.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+png.workspace = true
+winit.workspace = true

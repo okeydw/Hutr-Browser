@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::{Profile, ProfileSettings};
+use hutr_core::model::{Profile, ProfileSettings};
 
 fn profile(config: &mut Config, runtime: ProfileRuntime) -> Uuid {
     let id = Uuid::new_v4();
@@ -12,6 +12,10 @@ fn profile(config: &mut Config, runtime: ProfileRuntime) -> Uuid {
                 runtime,
                 ..Default::default()
             },
+            password_lock: None,
+            disposable: false,
+            icon: None,
+            icon_color: None,
         },
     );
     id

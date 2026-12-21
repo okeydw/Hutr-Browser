@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::{Profile, ProfileSettings};
+use hutr_core::model::{Profile, ProfileSettings};
 
 #[test]
 fn standard_default_uses_browser_values_and_no_scripts() -> Result<()> {
@@ -13,7 +13,6 @@ fn standard_default_uses_browser_values_and_no_scripts() -> Result<()> {
     let settings = ProfileSettings::resolve(&profile, None);
     assert!(settings.emulation.is_none());
     assert!(settings.privacy.is_none());
-    assert!(settings.script_ids.is_none());
     assert!(settings.window_size.is_none());
     Ok(())
 }
@@ -114,12 +113,11 @@ fn privacy_section_saves_rules_and_id_lists() -> Result<()> {
     };
     let profile: Profile = serde_json::from_value(value)?;
     let policy = profile.settings.privacy.unwrap();
-    assert_eq!(profile.settings.script_ids, Some(vec![script]));
     assert_eq!(
         policy.tracker_domains,
         ["analytics.example", "stats.example"]
     );
-    let extensions = crate::privacy::create_extensions(dir.path(), &policy, None, &[])?;
+    let extensions = hutr_fingerprint::privacy::create_extensions(dir.path(), &policy, None, None, false)?;
     assert_eq!(extensions.len(), 3);
     let read = |id: &str| -> Result<Value> {
         Ok(serde_json::from_slice(&std::fs::read(

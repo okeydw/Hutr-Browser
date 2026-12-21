@@ -1,25 +1,5 @@
 use super::*;
 
-impl Prompt {
-    pub(crate) fn approve_fixture(&self) -> Result<()> {
-        let mut vault = Vault {
-            db: Database::new(),
-            key: DatabaseKey::new(),
-            revision: vec![],
-        };
-        let id = {
-            let mut root = vault.db.root_mut();
-            let mut row = root.add_entry();
-            row.set_unprotected("URL", "https://example.test");
-            row.set_protected("UserName", "sample-user");
-            row.set_protected("Password", "sample-pass");
-            row.set_unprotected(SCOPE, self.profile.to_string());
-            row.id()
-        };
-        self.approve(&vault, id)
-    }
-}
-
 #[test]
 fn site_and_profile_must_match() {
     let profile = Uuid::new_v4();
@@ -56,7 +36,7 @@ async fn manual_extension_lifetime_and_authentication() -> Result<()> {
     let hub = Hub::default();
     let profile = Uuid::new_v4();
     let bridge = start(dir.path(), profile, Some(&hub)).await?.unwrap();
-    let folder = crate::chromium_prefs::search_extension(dir.path(), &Default::default(), &[])?;
+    let folder = hutr_fingerprint::chromium_prefs::search_extension(dir.path(), &Default::default(), &[])?;
     let manifest: Value = serde_json::from_slice(&fs::read(folder.join("manifest.json"))?)?;
     assert_eq!(
         manifest["permissions"],
@@ -68,7 +48,7 @@ async fn manual_extension_lifetime_and_authentication() -> Result<()> {
     let client = reqwest::Client::builder().no_proxy().build()?;
     let origin = format!(
         "chrome-extension://{}",
-        crate::chromium_prefs::SESSION_EXTENSION_ID
+        hutr_core::constants::SESSION_EXTENSION_ID
     );
     let id = Uuid::new_v4();
     let request = || {

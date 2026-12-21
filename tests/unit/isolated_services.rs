@@ -2,6 +2,25 @@ use super::*;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
+fn approve_fixture(prompt: &hutr_vault::bridge::Prompt) -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let vault = hutr_vault::Vault::unlock(tmp.path(), "fixture-master-123", true, None)?;
+    let vault = vault.change(
+        tmp.path(),
+        hutr_vault::Edit {
+            id: None,
+            title: "Fixture".into(),
+            user: "sample-user".into(),
+            url: "https://example.test".into(),
+            password: "sample-pass".to_owned().into(),
+            profile: Some(prompt.profile),
+        },
+        false,
+    )?;
+    let entry_id = vault.list_entries(None, None)[0].id;
+    prompt.approve(&vault, entry_id)
+}
+
 #[tokio::test]
 #[ignore = "requires Hutr-Runtime"]
 async fn isolated_source_controls() -> Result<()> {
@@ -92,7 +111,7 @@ async fn isolated_proxy_and_keeper() -> Result<()> {
             ensure!(prompt.profile == id && prompt.active());
             ensure!(!prompt.matches("https://example.test", &Uuid::new_v4().to_string()));
             ensure!(!prompt.matches("https://other.test", ""));
-            prompt.approve_fixture()?;
+            approve_fixture(&prompt)?;
             session.browser.keeper_exchange(ticket, true).await?;
             eprintln!(
                 "KeePass, online={online}: approval, profile, origin, encryption and replay OK"
@@ -125,7 +144,7 @@ async fn isolated_proxy_and_keeper() -> Result<()> {
                     .take()
                     .context("Missing pending request")?;
                 manager.stop(id).await?;
-                ensure!(!pending.active() && pending.approve_fixture().is_err());
+                ensure!(!pending.active() && approve_fixture(&pending).is_err());
                 continue;
             }
             drop(session);

@@ -1,0 +1,140 @@
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use tempfile::tempdir;
+
+fn call(data: &std::path::Path, ready: &mut bool, method: &str, params: Value, id: u64) -> Value {
+    let req = json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method,
+        "params": params
+    });
+    hutr_mcp::respond_for(data, &req, ready, None).expect("expected json-rpc response")
+}
+
+#[test]
+fn mcp_end_to_end_unique_tools_profiles_cookies_proxies() {
+    let dir = tempdir().unwrap();
+    let mut ready = false;
+
+    let init = call(dir.path(), &mut ready, "initialize", json!({}), 1);
+    assert_eq!(init["result"]["serverInfo"]["name"], "hutr");
+    assert!(ready);
+
+    let list = call(dir.path(), &mut ready, "tools/list", json!({}), 2);
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert!(tools.len() >= 15);
+    let mut names = HashSet::new();
+    for t in tools {
+        let name = t["name"].as_str().unwrap();
+        assert!(names.insert(name.to_owned()), "Duplicate MCP tool: {name}");
+    }
+    assert!(names.contains("quick_create_profile"));
+    assert!(names.contains("move_cursor"));
+    assert!(names.contains("execute_browser_step"));
+    assert!(names.contains("import_cookies"));
+    assert!(names.contains("get_cookies"));
+    assert!(names.contains("probe_proxy_ip"));
+
+    let created = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "create_profile", "arguments": {"name": "MCP Agent", "browser": "chrome", "os": "windows"}}),
+        3,
+    );
+    let created_payload: Value =
+        serde_json::from_str(created["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let profile_id = created_payload["id"].as_str().unwrap().to_owned();
+
+    let quick = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "quick_create_profile", "arguments": {"browser": "firefox", "os": "linux"}}),
+        4,
+    );
+    assert!(quick["result"]["isError"].is_null());
+
+    let listed = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "list_profiles", "arguments": {}}),
+        5,
+    );
+    let listed_payload: Value =
+        serde_json::from_str(listed["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(
+        listed_payload["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == profile_id)
+    );
+
+    let imp = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "import_cookies", "arguments": {"profile_id": profile_id, "text": "[{\"name\":\"a\",\"value\":\"1\",\"domain\":\".example.com\"}]"}}),
+        6,
+    );
+    assert!(imp["result"]["isError"].is_null());
+
+    let got = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "get_cookies", "arguments": {"profile_id": profile_id}}),
+        7,
+    );
+    let got_payload: Value =
+        serde_json::from_str(got["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(got_payload["cookies"].as_array().unwrap().len(), 1);
+
+    let exp = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "export_cookies", "arguments": {"profile_id": profile_id, "format": "netscape"}}),
+        8,
+    );
+    assert!(exp["result"]["content"][0]["text"].as_str().unwrap().contains(".example.com"));
+
+    let cleared = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "clear_cookies", "arguments": {"profile_id": profile_id}}),
+        9,
+    );
+    assert!(cleared["result"]["isError"].is_null());
+
+    let px = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "import_proxies", "arguments": {"lines": ["192.0.2.5:8080:u:p"], "persist": false}}),
+        10,
+    );
+    assert!(px["result"]["isError"].is_null());
+
+    let vault = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "vault_status", "arguments": {}}),
+        11,
+    );
+    assert!(vault["result"]["content"][0]["text"].as_str().unwrap().contains("exists"));
+
+    let rt = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "runtime_status", "arguments": {}}),
+        12,
+    );
+    assert!(rt["result"]["content"][0]["text"].as_str().unwrap().contains("targetChromium"));
+}

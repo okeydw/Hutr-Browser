@@ -1,0 +1,23 @@
+[package]
+name = "hutr-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+base64.workspace = true
+hutr-core.workspace = true
+hutr-fingerprint.workspace = true
+hutr-launcher.workspace = true
+hutr-mcp.workspace = true
+hutr-proxy.workspace = true
+hutr-sdk.workspace = true
+hutr-store.workspace = true
+hutr-vault.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+url.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+zip.workspace = true

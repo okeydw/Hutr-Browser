@@ -10,7 +10,6 @@ async fn virtual_source_controls() -> Result<()> {
         &dir.path().join("profile"),
         dir.path(),
         &ProfileSettings { virtual_media:true, ..Default::default() },
-        &[],
         None,
         true,
     )
@@ -28,7 +27,7 @@ impl Browser {
         let menu = self.tab(target["targetId"].as_str()).await?;
         let url = format!(
             "chrome-extension://{}/popup.html",
-            crate::chromium_prefs::SESSION_EXTENSION_ID
+            hutr_core::constants::SESSION_EXTENSION_ID
         );
         let data = json!([
             STANDARD.encode(include_bytes!("../fixtures/preview-sound.webm")),
@@ -174,7 +173,6 @@ async fn persistent_media_library() -> Result<()> {
             &dir.path().join(profile),
             dir.path(),
             &ProfileSettings::default(),
-            &[],
             None,
             true,
         )
@@ -183,7 +181,7 @@ async fn persistent_media_library() -> Result<()> {
             let tab = browser.tab(None).await?;
             for &phase in phases {
                 let page = if phase == "popup" { "popup" } else { "diagnostics" };
-                let url = format!("chrome-extension://{}/{page}.html", crate::chromium_prefs::SESSION_EXTENSION_ID);
+                let url = format!("chrome-extension://{}/{page}.html", hutr_core::constants::SESSION_EXTENSION_ID);
                 browser.perform_navigation(&tab, Navigation::Get(url), PageLoadStrategy::Normal, Duration::from_secs(8)).await?;
                 let run = browser.cdp.call(Some(&tab), "Runtime.evaluate", json!({
                     "expression":format!("{}('{}','{}')", include_str!("media_library.js"), phase, sample),

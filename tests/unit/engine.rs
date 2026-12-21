@@ -17,7 +17,7 @@ impl Browser {
     }
 
     pub(crate) async fn keeper_exchange(&self, id: uuid::Uuid, finish: bool) -> Result<()> {
-        let url = format!("chrome-extension://{}/start.html", crate::chromium_prefs::SESSION_EXTENSION_ID);
+        let url = format!("chrome-extension://{}/start.html", hutr_core::constants::SESSION_EXTENSION_ID);
         let start = self.matching_windows(Some(&url)).await?.into_iter().next().context("Start page missing")?;
         let page = self.tab(Some(&start)).await?;
         let worker = include_str!("../../web/session/keeper-worker.js");
@@ -49,7 +49,7 @@ impl Browser {
     }
 
     pub(crate) async fn check_session_ui(&self, label: &str) -> Result<()> {
-        let url = format!("chrome-extension://{}/start.html", crate::chromium_prefs::SESSION_EXTENSION_ID);
+        let url = format!("chrome-extension://{}/start.html", hutr_core::constants::SESSION_EXTENSION_ID);
         let start = self.matching_windows(Some(&url)).await?.into_iter().next().context("Start page missing")?;
         let page = self.tab(Some(&start)).await?;
         timeout(Duration::from_secs(10), async {
@@ -101,7 +101,7 @@ async fn local_site_preferences_apply_in_chromium() -> Result<()> {
             "blockCamera":true,"blockMicrophone":true,"blockLocation":true}))?),
         ..Default::default()
     };
-    let browser = Browser::start(&find_chromium()?, &temp.path().join("profile"), temp.path(), &settings, &[], None, true).await?;
+    let browser = Browser::start(&find_chromium()?, &temp.path().join("profile"), temp.path(), &settings, None, true).await?;
     let result = async {
         let tab = browser.tab(None).await?;
         browser.perform_navigation(&tab,Navigation::Get(url),PageLoadStrategy::Normal,Duration::from_secs(8)).await?;
@@ -135,7 +135,7 @@ async fn graphics_emulation_in_blank_frames_and_blob_workers() -> Result<()> {
         }),
         ..Default::default()
     };
-    let browser = Browser::start(&find_chromium()?, &temp.path().join("profile"), temp.path(), &settings, &[], None, true).await?;
+    let browser = Browser::start(&find_chromium()?, &temp.path().join("profile"), temp.path(), &settings, None, true).await?;
     let result = async {
         let tab = browser.tab(None).await?;
         browser.perform_navigation(&tab, Navigation::Get(url), PageLoadStrategy::Normal, Duration::from_secs(8)).await?;
@@ -193,15 +193,15 @@ async fn extension_enabled_then_disabled() -> Result<()> {
         "content_scripts":[{"matches":["http://127.0.0.1/*"],"css":["local.css"]}]
     }))?)?;
     std::fs::write(plugin.join("local.css"),"body { color: rgb(40, 75, 110) !important; }")?;
-    let mut library=crate::extensions::Library::default();
+    let mut library=hutr_fingerprint::extensions::Library::default();
     let id=uuid::Uuid::new_v4();
-    library.add(crate::extensions::Extension::inspect(&plugin)?)?;
+    library.add(hutr_fingerprint::extensions::Extension::inspect(&plugin)?)?;
     let profile=temp.path().join("profile");
     for enabled in [true,false] {
         if enabled {library.0[0].profiles.insert(id);} else {library.0[0].profiles.clear();}
         let selected=library.enabled(id)?;
         let lock=Browser::lock_profile(&profile)?;
-        let browser=Browser::start_locked(&find_chromium()?,&profile,lock,temp.path(),&ProfileSettings::default(),&[],&selected,None,true).await?;
+        let browser=Browser::start_locked(&find_chromium()?,&profile,lock,temp.path(),&ProfileSettings::default(),&selected,None,true).await?;
         let result=async {
             let session=browser.tab(None).await?;
             let limit=Duration::from_secs(8);
@@ -226,7 +226,7 @@ async fn diagnostics_reuses_tab_and_preserves_start_page() -> Result<()> {
         privacy: Some(serde_json::from_value(json!({"cleanUtm":true,"cleanClickIds":true,"doNotTrack":true}))?),
         ..Default::default()
     };
-    let browser = Browser::start(&find_chromium()?, &dir.path().join("profile"), dir.path(), &settings, &[], None, true).await?;
+    let browser = Browser::start(&find_chromium()?, &dir.path().join("profile"), dir.path(), &settings, None, true).await?;
     let result = async {
         let start = browser.current_window().await?;
         let initial = browser.tab(Some(&start)).await?;
@@ -276,8 +276,8 @@ async fn diagnostics_reuses_tab_and_preserves_start_page() -> Result<()> {
         ensure!(cleanup == true, "Проверка устройств продолжилась после остановки. {cleanup}");
         let page=dir.path().join("custom page.html");
         std::fs::write(&page,"<!doctype html><meta charset=utf-8><title>Старт</title>")?;
-        crate::homepage::Home::File.save(dir.path(),Some(&page))?;
-        let url=crate::homepage::Home::read(dir.path()).url(dir.path()).unwrap();
+        hutr_core::homepage::Home::File.save(dir.path(),Some(&page))?;
+        let url=hutr_core::homepage::Home::read(dir.path()).url(dir.path()).unwrap();
         browser.open_start_page(Some(&url)).await?;
         timeout(Duration::from_secs(8), async {
             while browser.eval(&initial, "document.title === 'Старт' && location.protocol === 'file:' && !window.chrome?.runtime?.id", None).await.ok() != Some(json!(true)) {
@@ -298,7 +298,7 @@ async fn session_toolbar_respects_unpin() -> Result<()> {
     let settings = ProfileSettings { name:"Проверка панели".into(), ..Default::default() };
     let engine = find_chromium()?;
     for expected in [true, false] {
-        let browser = Browser::start(&engine, &profile, directory.path(), &settings, &[], None, true).await?;
+        let browser = Browser::start(&engine, &profile, directory.path(), &settings, None, true).await?;
         let checked = async {
             browser.open_start_page(None).await?;
             let tab = browser.tab(None).await?;
@@ -513,7 +513,7 @@ async fn geolocation_from_preset() -> Result<()> {
             let _ = axum::serve(listener, app).await;
         });
     }
-    let profile: crate::model::Profile = serde_json::from_value(json!({"name":"Geolocation"}))?;
+    let profile: hutr_core::model::Profile = serde_json::from_value(json!({"name":"Geolocation"}))?;
     let position = "new Promise((resolve,reject) => navigator.geolocation.getCurrentPosition(p => resolve(p.coords.toJSON()), e => reject(e.message), {timeout:5000}))";
     let permission = "navigator.permissions.query({name:'geolocation'}).then(p => p.state)";
     for legacy in [false, true] {
@@ -523,7 +523,7 @@ async fn geolocation_from_preset() -> Result<()> {
         }
         let settings = ProfileSettings::resolve(&profile, Some(&serde_json::from_value(preset)?));
         settings.validate()?;
-        let browser = Browser::start(&binary, &temp.path().join("profile"), temp.path(), &settings, &[], None, true).await?;
+        let browser = Browser::start(&binary, &temp.path().join("profile"), temp.path(), &settings, None, true).await?;
         browser.driver_command(DriverCommand::Navigate(Navigation::Get(origins[1].clone()))).await?;
         let session = browser.tab(Some(&browser.current_window().await?)).await?;
         assert_ne!(browser.eval(&session, permission, None).await?, "granted");
@@ -564,10 +564,10 @@ async fn bluetooth_from_preset() -> Result<()> {
         "address":"02:00:00:00:00:01","name":"Hutr battery",
         "services":{"0000180f-0000-1000-8000-00805f9b34fb":{"00002a19-0000-1000-8000-00805f9b34fb":[87]}}
     }]}}))?;
-    let profile: crate::model::Profile = serde_json::from_value(json!({"name":"Bluetooth"}))?;
+    let profile: hutr_core::model::Profile = serde_json::from_value(json!({"name":"Bluetooth"}))?;
     let settings = ProfileSettings::resolve(&profile, Some(&preset));
     settings.validate()?;
-    let browser = Browser::start(&find_chromium()?, &temp.path().join("profile"), temp.path(), &settings, &[], None, true).await?;
+    let browser = Browser::start(&find_chromium()?, &temp.path().join("profile"), temp.path(), &settings, None, true).await?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let origin = format!("http://{}", listener.local_addr()?);
     tokio::spawn(async move {
@@ -650,7 +650,7 @@ async fn diagnostics_camera_permission_retry() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let media = temp.path().join("media");
     write_media_fixture(&media)?;
-    let browser = Browser::start(&find_chromium()?, &temp.path().join("profile"), &media, &media_fixture_settings(), &[], None, true).await?;
+    let browser = Browser::start(&find_chromium()?, &temp.path().join("profile"), &media, &media_fixture_settings(), None, true).await?;
     let result = async {
         let target = browser.open_session_page(SessionPage::Diagnostics).await?;
         let tab = browser.tab(Some(&target)).await?;
@@ -712,7 +712,7 @@ async fn media_from_profile_files() -> Result<()> {
         let _ = axum::serve(listener, app).await;
     });
     let profile = temp.path().join("profile");
-    let browser = Browser::start(&find_chromium()?, &profile, &media, &media_fixture_settings(), &[], None, true).await?;
+    let browser = Browser::start(&find_chromium()?, &profile, &media, &media_fixture_settings(), None, true).await?;
     assert!(!profile.join("DevToolsActivePort").exists());
     let result = async {
         browser.navigate(None, &origin).await?;
@@ -830,7 +830,7 @@ async fn verify_capture(browser: &Browser, origin: &str) -> Result<()> {
 #[tokio::test]
 #[ignore = "requires bundled Chromium with unpacked extension support"]
 async fn local_content_rules_enable_and_clear() -> Result<()> {
-    use crate::model::ResourceKind;
+    use hutr_core::model::ResourceKind;
     use axum::{routing::get, Router, response::Html};
     let temp=tempfile::tempdir()?;
     let engine=find_chromium()?;
@@ -848,7 +848,7 @@ async fn local_content_rules_enable_and_clear() -> Result<()> {
             blocked_resources:blocked.then(||[ResourceKind::Image].into_iter().collect()),
             ..ProfileSettings::default()
         };
-        let browser=Browser::start(&engine,&profile,temp.path(),&settings,&[],None,true).await?;
+        let browser=Browser::start(&engine,&profile,temp.path(),&settings,None,true).await?;
         let result=async {
             let tab=browser.tab(None).await?;
             browser.navigate(None,&format!("http://{addr}/")).await?;
@@ -873,11 +873,11 @@ async fn local_content_rules_enable_and_clear() -> Result<()> {
 async fn local_media_preview() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let settings = ProfileSettings { name: "Проверка медиа".into(), ..Default::default() };
-    let browser = Browser::start(&find_chromium()?, &dir.path().join("profile"), dir.path(), &settings, &[], None, true).await?;
+    let browser = Browser::start(&find_chromium()?, &dir.path().join("profile"), dir.path(), &settings, None, true).await?;
     let result = async {
         let initial = browser.current_window().await?;
         let menu = browser.tab(Some(&initial)).await?;
-        let url = format!("chrome-extension://{}/popup.html", crate::chromium_prefs::SESSION_EXTENSION_ID);
+        let url = format!("chrome-extension://{}/popup.html", hutr_core::constants::SESSION_EXTENSION_ID);
         browser.cdp.call(Some(&menu), "Page.navigate", json!({"url":url})).await?;
         timeout(Duration::from_secs(8), async {
             while browser.eval(&menu, "document.querySelector('#profile')?.textContent === 'Проверка медиа'", None).await.ok() != Some(json!(true)) {
