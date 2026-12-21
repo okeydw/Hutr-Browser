@@ -46,7 +46,7 @@ async fn queue_runs_one_saved_connection_at_a_time_and_can_stop() -> Result<()> 
         ],
         false,
     )?;
-    manager.set_probes(vec![crate::model::Probe {
+    manager.set_probes(vec![hutr_core::model::Probe {
         url: "http://example.invalid/local".into(),
         status: 204,
     }])?;

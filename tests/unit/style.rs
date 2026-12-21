@@ -70,3 +70,22 @@ fn generated_css_matches_the_base_colors() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn rgba_colors_and_arctic_glass_preset_parse() -> Result<()> {
+    assert_eq!(color("#0a1b")?, Color32::from_rgba_unmultiplied(0, 170, 17, 187));
+    assert_eq!(color("#3cc7d033")?, Color32::from_rgba_unmultiplied(0x3c, 0xc7, 0xd0, 0x33));
+    assert_eq!(color("rgb(12, 34, 56)")?, Color32::from_rgb(12, 34, 56));
+    assert_eq!(
+        color("rgba(60, 199, 208, 0.5)")?,
+        Color32::from_rgba_unmultiplied(60, 199, 208, 128)
+    );
+    assert!(color("rgba(60, 199, 208, 1.5)").is_err());
+    assert!(color("rgb(300, 0, 0)").is_err());
+    let p = parse(ARCTIC_GLASS_CSS, false)?;
+    assert_eq!(p.accent, Color32::from_rgb(0x3c, 0xc7, 0xd0));
+    assert_eq!(p.text, Color32::from_rgb(0xda, 0xe3, 0xef));
+    assert!(p.panel.a() < 255);
+    assert!(p.side.a() < 255);
+    Ok(())
+}

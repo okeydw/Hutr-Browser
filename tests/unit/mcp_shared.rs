@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::Options;
+use hutr_core::workspace::Options;
 use axum::{Router, response::Html, routing::get};
 use std::path::PathBuf;
 

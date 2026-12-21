@@ -1,83 +1,63 @@
 [workspace]
-members = ["crates/*"]
-default-members = ["."]
+members = ["crates/*", "apps/*"]
+default-members = ["apps/hutr-desktop"]
 resolver = "3"
 
 [workspace.package]
+version = "1.4.1"
 edition = "2024"
+license = "MIT"
 
 [workspace.dependencies]
 anyhow = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-url = "2"
-uuid = { version = "1", features = ["serde"] }
-
-[package]
-name = "hutr-browser"
-version = "1.4.0"
-edition.workspace = true
-license = "MIT"
-
-[dependencies]
-csv = "1.4"
-calamine = { version = "0.35", default-features = false }
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-chrono-tz = "0.10"
-keepass = { version = "=0.18.9", features = ["save_kdbx4"] }
-zeroize = "1"
-hutr-sdk = { path = "crates/hutr-sdk", version = "1.4.0" }
-anyhow.workspace = true
 axum = { version = "0.8", features = ["json"] }
 base64 = "0.22"
 bytes = "1"
+calamine = { version = "0.35", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+chrono-tz = "0.10"
+csv = "1.4"
 dirs = "6"
-eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow"] }
 flate2 = "1"
 fs2 = "0.4"
 futures-util = "0.3"
-image = { version = "0.25", default-features = false, features = ["png","jpeg"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
-percent-encoding = "2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+keepass = { version = "=0.18.9", features = ["save_kdbx4"] }
+libc = "0.2"
 mime_guess = { version = "2", default-features = false }
+percent-encoding = "2"
+png = "0.18"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
 ring = "0.17"
-reqwest = { workspace = true, features = ["rustls-tls", "socks"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
-serde.workspace = true
-serde_json.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tempfile = "3"
+thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
-url.workspace = true
-uuid = { workspace = true, features = ["v4"] }
+url = "2"
+uuid = { version = "1", features = ["serde"] }
 webpki-roots = "1"
+zeroize = "1"
 zip = { version = "8.6", default-features = false, features = ["deflate-flate2"] }
-rand = "0.8"
-
-[target.'cfg(windows)'.dependencies]
 ab_glyph = "0.2"
 epaint_default_fonts = "0.31"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Time", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Accessibility","Win32_UI_Controls_Dialogs"] }
-windows = { version = "0.58", features = ["Win32_System_Com", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
-keyring = { version = "3", features = ["windows-native"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "vendored"] }
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
-[target.'cfg(windows)'.dev-dependencies]
-png = "0.18"
 winit = { version = "0.30", default-features = false }
-
-[build-dependencies]
-png = "0.18"
-
-[[example]]
-name = "hutr-setup"
-path = "packaging/windows_setup.rs"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Time", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Accessibility", "Win32_UI_Controls_Dialogs"] }
+windows = { version = "0.58", features = ["Win32_System_Com", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+hutr-sdk = { path = "crates/hutr-sdk", version = "1.4.1" }
+hutr-core = { path = "crates/hutr-core", version = "1.4.1" }
+hutr-store = { path = "crates/hutr-store", version = "1.4.1" }
+hutr-fingerprint = { path = "crates/hutr-fingerprint", version = "1.4.1" }
+hutr-vault = { path = "crates/hutr-vault", version = "1.4.1" }
+hutr-proxy = { path = "crates/hutr-proxy", version = "1.4.1" }
+hutr-launcher = { path = "crates/hutr-launcher", version = "1.4.1" }
+hutr-mcp = { path = "crates/hutr-mcp", version = "1.4.1" }
+hutr-ui = { path = "crates/hutr-ui", version = "1.4.1" }

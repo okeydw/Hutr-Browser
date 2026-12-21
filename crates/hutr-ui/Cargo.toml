@@ -1,0 +1,54 @@
+[package]
+name = "hutr-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+dirs.workspace = true
+eframe.workspace = true
+flate2.workspace = true
+fs2.workspace = true
+futures-util.workspace = true
+hutr-core.workspace = true
+hutr-fingerprint.workspace = true
+hutr-launcher.workspace = true
+hutr-mcp.workspace = true
+hutr-proxy.workspace = true
+hutr-sdk.workspace = true
+hutr-store.workspace = true
+hutr-vault.workspace = true
+image.workspace = true
+percent-encoding.workspace = true
+rand.workspace = true
+reqwest = { workspace = true, features = ["rustls-tls", "socks"] }
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+zeroize.workspace = true
+zip.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["x11", "wayland"] }
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+windows-sys.workspace = true
+
+[build-dependencies]
+png.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+png.workspace = true
+winit.workspace = true

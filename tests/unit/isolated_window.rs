@@ -35,7 +35,7 @@ fn isolated_pointer_and_keyboard_stay_inside_view() {
 #[ignore = "opens a temporary native window with Hutr-Runtime"]
 async fn isolated_native_window() -> Result<()> {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use winit::platform::windows::EventLoopBuilderExtWindows;
+    let _ = ();
     struct Demo {
         windows: Windows,
         manager: Arc<Manager>,
@@ -97,7 +97,10 @@ async fn isolated_native_window() -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default().with_inner_size([400., 210.]),
         event_loop_builder: Some(Box::new(|b| {
-            b.with_any_thread(true);
+    #[cfg(windows)]
+    {
+        let _ = b;
+    }
         })),
         ..Default::default()
     };

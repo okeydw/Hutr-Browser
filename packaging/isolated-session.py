@@ -13,7 +13,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from hutr_containerd import IMAGE, MANIFEST, NAMESPACE, SNAPSHOTTER, chromium_seccomp_options, read_content, require, rootless_peer
+from hutr_containerd import NAMESPACE, SNAPSHOTTER, chromium_seccomp_options, host_arch, image_spec, read_content, require, rootless_peer
 from hutr_graphics import desktop, gpu_environment, runtime_layer
 from hutr_network import web_network
 from hutr_addons import addons, index_mounts
@@ -73,13 +73,14 @@ def profile_data(parent, peer, enter):
 
 
 def verify_image(ctr):
+    image_name, manifest_digest, _, _, expected_arch = image_spec()
     rows = subprocess.check_output([*ctr, "images", "ls"], text=True).splitlines()
-    image = [row.split() for row in rows if row.split() and row.split()[0] == IMAGE]
-    require(len(image) == 1 and image[0][2] == MANIFEST, "Install the pinned Hutr Chromium image in hutr-isolated")
-    manifest = read_content(ctr, MANIFEST, metadata=True)
+    image = [row.split() for row in rows if row.split() and row.split()[0] == image_name]
+    require(len(image) == 1 and image[0][2] == manifest_digest, "Install the pinned Hutr Chromium image in hutr-isolated")
+    manifest = read_content(ctr, manifest_digest, metadata=True)
     config = manifest["config"]
     metadata = read_content(ctr, config["digest"], size=config["size"], metadata=True)
-    require(metadata["architecture"] == "amd64" and metadata["os"] == "linux"
+    require(metadata["architecture"] == expected_arch and metadata["os"] == "linux"
             and metadata["config"]["User"] == "1000:1000"
             and metadata["config"]["Entrypoint"] == ["/usr/bin/chromium"], "Unexpected Chromium image configuration")
     layer, = manifest["layers"]
@@ -180,7 +181,7 @@ def display_session(enabled, dimensions, stopping, host_runtime, nested, gpu):
         env["DISPLAY"] = os.environ["DISPLAY"]
         env["XAUTHORITY"] = os.environ.get("XAUTHORITY", str(Path.home() / ".Xauthority"))
     else:
-        raise ValueError("Нет графического сеанса Wayland или X11. Проверьте WSLg или выберите «В фоне»")
+        raise ValueError("Нет графического сеанса Wayland или X11. Проверьте WSLg/XQuartz или выберите «Просмотр Hutr» либо «В фоне»")
     require(Path("/usr/bin/weston").is_file(), "Для вложенного окна установите Weston в среде Hutr")
     width, height = dimensions or (1100, 720)
     with tempfile.TemporaryDirectory(prefix="hutr-display-", dir="/tmp") as directory:
@@ -369,7 +370,9 @@ def stream_task(ctr, name, stopping, sockets):
 
 
 def session(args, stopping):
-    require(os.uname().machine == "x86_64", "The reviewed isolated runtime requires amd64")
+    arch = host_arch()
+    expected_arch = image_spec()[4]
+    require(arch == expected_arch, f"The configured isolated runtime image requires {expected_arch}")
     command = list(COMMAND)
     require(not (args.gateway_port and args.internet), "Direct routing and proxy cannot be combined")
     require(args.keeper_port is None or (args.chromium_window and args.session_bytes), "KeePass requires a manual Chromium window")
@@ -441,7 +444,7 @@ def session(args, stopping):
             listeners(peer, network, args.gateway_port, args.keeper_port) as sockets,
             display_session(args.chromium_window, args.window_size, stopping, host_runtime, args.nested, args.gpu) as (display, finished),
         ):
-            options, policy = chromium_seccomp_options(ctr, Path(temporary), "amd64")
+            options, policy = chromium_seccomp_options(ctr, Path(temporary), arch)
             if stopping():
                 return
             mount = f"type=bind,src={data},dst={GUEST_DATA},options=bind:rw:nosuid:nodev:noexec"

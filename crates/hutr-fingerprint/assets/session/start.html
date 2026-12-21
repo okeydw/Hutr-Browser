@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Новая вкладка · Hutr</title>
+  <link rel="stylesheet" href="session.css">
+  <script defer src="session.js"></script>
+</head>
+<body>
+  <header>
+    <nav class="tools" aria-label="Инструменты профиля">
+      <time id="profile-clock" hidden></time>
+      <a class="diagnose" href="diagnostics.html" target="_blank" rel="noopener">Диагностика</a>
+    </nav>
+    <div class="identity">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21q0-7 8-7t8 7"/></svg>
+      <span id="profile"></span>
+    </div>
+  </header>
+  <main>
+    <section class="search">
+      <h1 class="brand" aria-label="Hutr"><img class="mark" src="hutr.svg" alt="Hutr"></h1>
+      <form role="search" id="search">
+        <div class="search-row">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+          <input type="search" id="query" name="q" placeholder="Что ищем?" autocomplete="off" required autofocus>
+          <button type="submit" disabled aria-label="Найти"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+        </div>
+        <label for="query" id="provider">Поиск</label>
+      </form>
+      <nav id="bookmarks" aria-label="Закладки Hutr"></nav>
+      <p id="error" role="alert" hidden></p>
+    </section>
+  </main>
+  <svg class="landscape" viewBox="0 0 1600 350" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="ridge" x2="0" y2="1"><stop stop-color="#1e1e26"/><stop offset="1" stop-color="#0a0a0d"/></linearGradient>
+      <linearGradient id="hill" x2=".2" y2="1"><stop stop-color="#14141a"/><stop offset="1" stop-color="#070709"/></linearGradient>
+    </defs>
+    <path fill="url(#ridge)" d="M0 95L112 113 167 105 208 128 258 142 336 170 443 155 533 181 598 173 696 212 740 216 932 179 1018 142 1070 154 1128 106 1166 99 1240 53 1304 88 1360 111 1495 77 1600 114V350H0Z"/>
+    <path fill="#17171e" d="M1240 53l-17 42-71 69 14-35-81 59-134 56 649 18V114l-105-37-135 34-56-23Z"/>
+    <path fill="url(#hill)" d="M0 63L64 54 109 80 181 96 233 132 318 164 364 170 475 212 578 225 647 257 770 237 964 224 1117 190 1230 174 1362 132 1466 98 1510 90 1600 61V350H0Z"/>
+    <path fill="#131319" d="M0 168L87 149 148 157 239 174 322 212 460 222 537 251 627 264 802 277 998 234 1095 226 1190 193 1333 179 1416 148 1600 146V350H0Z"/>
+    <path fill="#0f0f14" d="M0 204Q116 221 247 249T490 272L756 310 1052 263 1271 237 1422 192 1600 175V350H0Z"/>
+    <path fill="#07070a" d="M0 232L210 276 368 291 511 320 774 337 976 318 1270 294 1434 261 1600 239V350H0Z"/>
+  </svg>
+</body>
+</html>

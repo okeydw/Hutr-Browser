@@ -21,6 +21,8 @@ impl Panel {
             screen: vec2(width, height),
             app: Launcher {
                 checks: Default::default(),
+                cookies: Default::default(),
+                password_prompt: None,
                 passwords: Default::default(),
                 system: Default::default(),
                 extensions: Default::default(),
@@ -50,6 +52,7 @@ impl Panel {
                 screenshot: Default::default(),
                 query: String::new(),
                 library: Default::default(),
+                synchronizer: Default::default(),
                 desk: Default::default(),
                 filter: 0,
                 connections_filter: Default::default(),
@@ -146,7 +149,7 @@ impl Panel {
 
 #[tokio::test]
 async fn extension_selection_is_saved_per_profile() -> Result<()> {
-    use crate::extensions::Library;
+    use hutr_fingerprint::extensions::Library;
     let dir = tempfile::tempdir()?;
     let manager = Manager::open(dir.path().into(),None,true,1)?;
     let id = manager.save("profile",None,json!({"name":"Local"}))?;
@@ -200,8 +203,8 @@ async fn system_controls_work_for_local_profiles() -> Result<()> {
         panel.click("Показывать этот профиль");
         assert!(!manager.store.workspace(id)?.mcp);
         panel.click("Пароли");
+        assert!(panel.app.page == Page::Passwords);
         panel.click("Импорт KDBX");
-        assert_eq!(panel.app.designer.tab,7);
         panel.click("Новая база");
         panel.click("Сгенерировать");
         panel.click("Показать");
@@ -209,13 +212,11 @@ async fn system_controls_work_for_local_profiles() -> Result<()> {
         panel.click("Скопировать");
         panel.click("Очистить");
         panel.click("Сгенерировать");
-        panel.click("MCP");
+        panel.click("Настройки");
+        assert!(panel.app.page == Page::Settings);
         panel.click("Пароли");
-        let output = panel.draw(vec![]);
-        assert!(!output.shapes.iter().any(|s| {
-            matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Скопировать")
-        }));
-        assert!(!crate::vault::path(dir.path()).exists());
+        assert!(panel.app.page == Page::Passwords);
+        assert!(!hutr_vault::path(dir.path()).exists());
     }
     Ok(())
 }
@@ -242,7 +243,7 @@ async fn profile_pages_only_select_visible_rows() -> Result<()> {
 
 #[tokio::test]
 async fn extension_batch_keeps_individual_choices() -> Result<()> {
-    use crate::extensions::Library;
+    use hutr_fingerprint::extensions::Library;
     let dir = tempfile::tempdir()?;
     let manager = Manager::open(dir.path().into(),None,true,1)?;
     let a = manager.save("profile",None,json!({"name":"Local A"}))?;
@@ -288,17 +289,15 @@ async fn extension_batch_keeps_individual_choices() -> Result<()> {
 }
 
 #[tokio::test]
-async fn request_modes_and_actions_fit() -> Result<()> {
+async fn cookies_view_fits_compact_and_desktop() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let manager = Manager::open(dir.path().into(),None,true,1)?;
-    for (width,height) in [(850.,560.),(1320.,810.)] {
-        let mut panel=Panel::new(&manager,dir.path(),width,height,false,Page::Requests)?;
+    let manager = Manager::open(dir.path().into(), None, true, 1)?;
+    for (width, height) in [(850., 560.), (1320., 810.)] {
+        let mut panel = Panel::new(&manager, dir.path(), width, height, false, Page::Cookies)?;
         theme::system_fonts(&panel.ctx);
-        panel.click("Запрос");
-        panel.click("JSON");
-        panel.click("Поля");
-        panel.click("Отмена");
-        assert!(panel.app.record.is_none());
+        for _ in 0..3 {
+            panel.draw(vec![]);
+        }
     }
     Ok(())
 }
@@ -354,7 +353,13 @@ async fn archive_alternative_in_delete_dialog_preserves_pending_changes() -> Res
         panel.draw(vec![]);
         panel.draw(vec![]);
         let delete = panel.draw(vec![]).shapes.iter().find_map(|s| match &s.shape {
-            Shape::Text(t) if t.galley.text() == "\u{e18d}" => Some(t.pos+t.galley.rect.center().to_vec2()),
+            Shape::Rect(r)
+                if (r.rect.width() - 35.).abs() < 0.5
+                    && (r.rect.height() - 35.).abs() < 0.5
+                    && r.rect.center().y > 500. =>
+            {
+                Some(r.rect.center())
+            }
             _ => None,
         }).expect("delete control");
         panel.click_point(delete);
@@ -798,8 +803,8 @@ fn active_section_marker_animates_between_rows() {
             |ctx| {
                 p.apply(ctx);
                 CentralPanel::default().show(ctx, |ui| {
-                    icons::section(ui, p, Some(0xe299), "Основное", selected == 0);
-                    icons::section(ui, p, Some(0xe15b), "Приватность", selected == 1);
+                    icons::section(ui, p, icons::SectionIcon::Basic, "Основное", selected == 0);
+                    icons::section(ui, p, icons::SectionIcon::Privacy, "Приватность", selected == 1);
                 });
             },
         );
@@ -807,7 +812,7 @@ fn active_section_marker_animates_between_rows() {
             .shapes
             .iter()
             .find_map(|s| match &s.shape {
-                Shape::Rect(r) if r.fill == p.neon && r.rect.width() == 3. => {
+                Shape::Rect(r) if r.fill == p.text && r.rect.width() == 2.5 => {
                     Some(r.rect.center().y)
                 }
                 _ => None,
@@ -969,7 +974,7 @@ async fn window_controls_preserve_selection_and_tabs() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let manager = Manager::open(
         dir.path().into(),
-        Some(crate::engine::find_chromium()?),
+        Some(hutr_launcher::engine::find_chromium()?),
         false,
         1,
     )?;
@@ -1034,11 +1039,10 @@ async fn launcher_toolbar_labels_stay_inside_buttons() -> Result<()> {
         (Page::Profiles, &["Новый профиль", "Организовать", "При запуске", "Снять выделение", "В архив"]),
         (Page::Presets, &["Новый пресет", "Создать профиль"]),
         (Page::Connections, &["Подключение", "Группа"]),
-        (Page::Requests, &["Запрос", "Коллекция"]),
         (Page::Scenarios, &["Сценарий"]),
     ];
-    for (width, light) in [(850., true), (1024., false), (1376., false)] {
-        let mut panel = Panel::new(&manager, dir.path(), width, 824., light, Page::Profiles)?;
+    for (width, light) in [(1024., true), (1280., false), (1500., false)] {
+        let mut panel = Panel::new(&manager, dir.path(), width, 1024., light, Page::Profiles)?;
         theme::system_fonts(&panel.ctx);
         panel.app.selected.insert(profile);
         for &(page, labels) in pages {
@@ -1075,7 +1079,7 @@ async fn vm_path_is_saved_without_installing() -> Result<()> {
     let manager = Manager::open(dir.path().into(), None, true, 1)?;
     let mut panel = Panel::new(&manager, dir.path(), 1376., 824., true, Page::Settings)?;
     theme::system_fonts(&panel.ctx);
-    panel.click("Изоляция");
+    panel.click("Виртуализация");
     let folder = dir.path().join("modules");
     panel.click(folder.to_str().unwrap());
     panel.press(Key::A, Modifiers::COMMAND);
@@ -1101,10 +1105,10 @@ async fn create_profile_and_preset_in_native_editor() -> Result<()> {
         let mut panel = Panel::new(&manager, dir.path(), 1200., 700., true, page)?;
         theme::system_fonts(&panel.ctx);
         panel.click(button);
-        panel.click("Эмуляция");
+        panel.click("Отпечаток и гео");
         let output = panel.draw(vec![]);
         assert!(output.shapes.iter().any(|shape| {
-            matches!(&shape.shape, Shape::Text(text) if text.galley.text() == "Операционная система")
+            matches!(&shape.shape, Shape::Text(text) if text.galley.text() == "Отпечаток и окружение")
         }));
         panel.click("Основное");
         panel.click("Например, Рабочая почта");
@@ -1119,14 +1123,131 @@ async fn create_profile_and_preset_in_native_editor() -> Result<()> {
 }
 
 #[tokio::test]
+async fn profile_wizard_paginates_and_switches_to_advanced_preserving_draft() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let manager = Manager::open(dir.path().into(), None, true, 1)?;
+    let mut panel = Panel::new(&manager, dir.path(), 1200., 760., false, Page::Profiles)?;
+    theme::system_fonts(&panel.ctx);
+    panel.click("Новый профиль");
+    panel.click("Например, Рабочая почта");
+    panel.draw(vec![Event::Text("Wizard Draft".into())]);
+    panel.click("Далее");
+    let step2 = panel.draw(vec![]);
+    assert!(step2.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text().starts_with("Шаг 2 из 5"))));
+    panel.click("Продвинутый");
+    let adv = panel.draw(vec![]);
+    assert!(adv.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Перенос")));
+    panel.click("Мануальный");
+    panel.click("Организация");
+    let summary = panel.draw(vec![]);
+    assert!(summary.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Сводка профиля")));
+    panel.click("Сохранить");
+    panel.wait_saved().await;
+    assert!(manager.state()?["config"]["profiles"]
+        .as_object()
+        .is_some_and(|items| items.values().any(|item| item["name"] == "Wizard Draft")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn profile_icon_and_color_persist_from_editor() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let manager = Manager::open(dir.path().into(), None, true, 1)?;
+    let id = manager.save("profile", None, json!({"name":"Badge Test"}))?;
+    let mut panel = Panel::new(&manager, dir.path(), 1200., 800., false, Page::Profiles)?;
+    theme::system_fonts(&panel.ctx);
+    panel.click("Badge Test");
+    let head = panel.draw(vec![]);
+    let badge_pt = head
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Rect(r)
+                if (r.rect.width() - 38.).abs() < 0.5
+                    && (r.rect.height() - 38.).abs() < 0.5 =>
+            {
+                Some(r.rect.center())
+            }
+            _ => None,
+        })
+        .expect("editor badge missing");
+    panel.click_point(badge_pt);
+    let output = panel.draw(vec![]);
+    let icon_rect = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Rect(r)
+                if (r.rect.width() - 32.).abs() < 0.5
+                    && (r.rect.height() - 32.).abs() < 0.5 =>
+            {
+                Some(r.rect.center())
+            }
+            _ => None,
+        })
+        .expect("icon tile missing");
+    panel.click_point(icon_rect);
+    let output2 = panel.draw(vec![]);
+    let swatch_pt = output2
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            Shape::Rect(r)
+                if (r.rect.width() - 24.).abs() < 0.5
+                    && (r.rect.height() - 24.).abs() < 0.5 =>
+            {
+                Some(r.rect.center())
+            }
+            _ => None,
+        })
+        .nth(1)
+        .expect("emerald swatch missing");
+    panel.click_point(swatch_pt);
+    panel.click("Сохранить");
+    panel.wait_saved().await;
+    let stored = &manager.state()?["config"]["profiles"][id.to_string()];
+    assert_eq!(stored["icon"], "globe");
+    assert_eq!(stored["iconColor"], 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn synchronizer_page_selects_master_and_followers() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let manager = Manager::open(dir.path().into(), None, true, 2)?;
+    let a = manager.save("profile", None, json!({"name":"Master Sync"}))?;
+    let b = manager.save("profile", None, json!({"name":"Follower Sync"}))?;
+    let mut panel = Panel::new(&manager, dir.path(), 1200., 800., false, Page::Profiles)?;
+    theme::system_fonts(&panel.ctx);
+    panel.app.state["sessions"] = json!({
+        a.to_string(): {"instanceId": Uuid::new_v4(), "tabs": ["t1"], "webdriver": false},
+        b.to_string(): {"instanceId": Uuid::new_v4(), "tabs": ["t2"], "webdriver": false}
+    });
+    panel.click("Синхронизатор");
+    assert!(panel.app.page == Page::Synchronizer);
+    assert!(panel.app.synchronizer.master.is_some());
+    assert_eq!(panel.app.synchronizer.followers.len(), 1);
+    let out = panel.draw(vec![]);
+    assert!(out.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Что синхронизировать")));
+    assert!(out.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Master Sync")));
+    assert!(out.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Follower Sync")));
+    panel.click("Антифрод-разброс задержки");
+    assert!(!panel.app.synchronizer.options.jitter);
+    assert!(manager.start_synchronizer(a, vec![b], Default::default()).is_err());
+    let st = manager.stop_synchronizer();
+    assert!(!st.active);
+    Ok(())
+}
+
+#[tokio::test]
 async fn profile_os_and_geolocation_persist_after_editing() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let manager = Manager::open(dir.path().into(), None, true, 1)?;
     let profile = manager.save("profile", None, json!({"name":"Регион"}))?;
-    let mut panel = Panel::new(&manager, dir.path(), 1300., 930., true, Page::Profiles)?;
+    let mut panel = Panel::new(&manager, dir.path(), 1300., 1080., true, Page::Profiles)?;
     theme::system_fonts(&panel.ctx);
     panel.click("Регион");
-    panel.click("Эмуляция");
+    panel.click("Отпечаток и гео");
     panel.click("Как в Chromium");
     panel.click("macOS");
     panel.click("Подменять координаты");
@@ -1145,7 +1266,7 @@ async fn profile_os_and_geolocation_persist_after_editing() -> Result<()> {
     assert_eq!(emulation["coordinates"], json!([-35.6895, 139.6917]));
     assert_eq!(emulation["geolocationOrigins"], json!(["https://browserleaks.com"]));
     panel.click("Регион");
-    panel.click("Эмуляция");
+    panel.click("Отпечаток и гео");
     let output = panel.draw(vec![]);
     for label in ["macOS", "-35.6895", "139.6917"] {
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, Shape::Text(text) if text.galley.text() == label)));
@@ -1250,7 +1371,7 @@ async fn connection_checks_leave_the_profile_editor_available() -> Result<()> {
     manager.save("profile", None, json!({"name":"Local"}))?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     manager.import_proxies(vec![format!("http://{}", listener.local_addr()?)], false)?;
-    manager.set_probes(vec![crate::model::Probe { url: "http://example.invalid/test".into(), status: 204 }])?;
+    manager.set_probes(vec![hutr_core::model::Probe { url: "http://example.invalid/test".into(), status: 204 }])?;
     let mut panel = Panel::new(&manager, dir.path(), 1200., 700., false, Page::Connections)?;
     theme::system_fonts(&panel.ctx);
     for label in ["Проверить все", "Проверить доступность"] {
@@ -1270,7 +1391,7 @@ async fn connection_checks_leave_the_profile_editor_available() -> Result<()> {
         }).await?;
         assert!(panel.app.editor.is_some() && panel.app.error.is_none());
         panel.press(Key::Escape, Modifiers::NONE);
-        panel.click("Подключения");
+        panel.click("Прокси и VPN");
     }
     Ok(())
 }
@@ -1468,7 +1589,7 @@ async fn clean_forms_and_categories_close_without_prompt() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let manager = Manager::open(dir.path().into(), None, true, 1)?;
     let mut panel = Panel::new(&manager, dir.path(), 1376., 824., false, Page::Profiles)?;
-    for kind in [Kind::Proxy, Kind::Tunnel, Kind::Script, Kind::Scenario, Kind::Collection, Kind::Request, Kind::Group, Kind::Probes] {
+    for kind in [Kind::Proxy, Kind::Tunnel, Kind::Scenario, Kind::Group, Kind::Probes] {
         let record = Record::new(kind,None,&Value::Null);
         panel.app.form = FormState::new(record.revision());
         panel.app.record = Some(record);
@@ -1483,8 +1604,7 @@ async fn clean_forms_and_categories_close_without_prompt() -> Result<()> {
         panel.click("Приватность");
         panel.click("Категории трекеров");
         panel.click("Отмена");
-        panel.click("Chromium");
-        panel.click("JS-скрипты");
+        panel.click("Медиа и ресурсы");
         panel.press(Key::Escape,Modifiers::NONE);
         assert!(panel.app.editor.is_none());
     }

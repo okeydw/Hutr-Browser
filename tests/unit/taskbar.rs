@@ -10,7 +10,7 @@ fn separate_identity_and_safe_title() {
 }
 
 use super::super::{find_chromium, Browser, BrowserChild};
-use crate::model::ProfileSettings;
+use hutr_core::model::ProfileSettings;
 use anyhow::{ensure, Context, Result};
 use serde_json::json;
 use std::os::windows::ffi::OsStrExt;
@@ -89,7 +89,6 @@ async fn windows_follow_profile() -> Result<()> {
             &root.path().join(id.to_string()),
             root.path(),
             &settings,
-            &[],
             None,
             false,
         )

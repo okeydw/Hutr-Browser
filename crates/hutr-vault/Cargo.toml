@@ -1,0 +1,26 @@
+[package]
+name = "hutr-vault"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+fs2.workspace = true
+hutr-core.workspace = true
+keepass.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+zeroize.workspace = true
+
+[dev-dependencies]
+hutr-fingerprint.workspace = true
+reqwest = { workspace = true, features = ["rustls-tls", "socks"] }

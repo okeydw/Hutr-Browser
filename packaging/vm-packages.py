@@ -43,7 +43,7 @@ def pack(source, output, name, files):
     return {"name": name, "size": dest.stat().st_size, "sha256": sha(dest), "files": entries}
 
 
-def build(source, output):
+def build(source, output, guest_arm64=None):
     source = source.resolve(strict=True)
     output.mkdir(exist_ok=True, parents=True)
     checks = (source / "SHA256SUMS").read_text(encoding="ascii").splitlines()
@@ -56,8 +56,15 @@ def build(source, output):
     data = {"version": (HERE / "release-version.txt").read_text().strip(),
             "guest": pack(source, output, "hutr-vm-guest-amd64", GUEST),
             "windows": pack(source, output, "hutr-vm-qemu-windows-amd64", QEMU | dlls)}
+    if guest_arm64 is not None:
+        arm_source = guest_arm64.resolve(strict=True)
+        arm_checks = (arm_source / "SHA256SUMS").read_text(encoding="ascii").splitlines()
+        for name in GUEST - {"SHA256SUMS"}:
+            if f"{sha(arm_source / name)}  {name}" not in arm_checks:
+                raise ValueError(f"Invalid arm64 guest file: {name}")
+        data["guest_arm64"] = pack(arm_source, output, "hutr-vm-guest-arm64", GUEST)
     (output / CATALOG.name).write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    for item in (data["guest"], data["windows"]):
+    for item in [data["guest"], data["windows"], *([data["guest_arm64"]] if "guest_arm64" in data else [])]:
         print(item["name"], item["size"], item["sha256"])
 
 
@@ -65,5 +72,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("output", type=Path)
     parser.add_argument("--build", type=Path, required=True)
+    parser.add_argument("--guest-arm64", type=Path)
     args = parser.parse_args()
-    build(args.build, args.output)
+    build(args.build, args.output, args.guest_arm64)

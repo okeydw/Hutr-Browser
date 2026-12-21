@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Диагностика · Hutr</title>
+  <link rel="stylesheet" href="session.css">
+  <link rel="stylesheet" href="diagnostics.css">
+  <link rel="stylesheet" href="library.css">
+  <script src="clean-links.js" defer></script>
+  <script src="diagnostics.js" defer></script>
+  <script src="library.js" defer></script>
+</head>
+<body class="diagnostics">
+  <header>
+    <a class="brand" aria-label="Hutr" href="start.html"><img class="mark" src="hutr.svg" alt="Hutr"></a>
+    <div class="identity"><span id="profile">Текущий профиль</span></div>
+  </header>
+  <main>
+    <div class="row heading">
+      <div>
+        <h1>Диагностика и утечки</h1>
+        <p>Локальный аудит в стиле BrowserLeaks: камера, микрофон, гео, WebRTC, Canvas, Audio, WebGL и подмена отпечатка.</p>
+      </div>
+      <div class="heading-actions">
+        <button id="refresh-leaks" type="button">Обновить аудит</button>
+        <button id="export-json-top" type="button" disabled>Экспорт JSON</button>
+        <button id="export-html-top" type="button" disabled>Экспорт HTML</button>
+        <button id="run" type="button" disabled>Проверить ещё раз</button>
+      </div>
+    </div>
+
+    <section class="wide leak-overview" aria-labelledby="leak-heading">
+      <div class="row wrap">
+        <div class="sec-title">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3.5V11c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V6.5L12 3z"/><path d="M9 12l2 2 4-4"/></svg>
+          <h2 id="leak-heading">Сводка утечек и маскировки</h2>
+        </div>
+        <span id="leak-banner" class="leak-badge leak-ok">Анализ…</span>
+      </div>
+      <div id="leak-checks" class="leak-grid"></div>
+      <div class="export-inline">
+        <button id="export-json" type="button" disabled>Скачать отчёт JSON</button>
+        <button id="export-html" type="button" disabled>Скачать отчёт HTML</button>
+        <button id="copy-fingerprint" type="button">Копировать JSON</button>
+        <label class="export-toggle"><input id="export-include-profile" type="checkbox"> <span>Включить имя профиля</span></label>
+        <span id="copy-status" class="muted-note" aria-live="polite"></span>
+      </div>
+    </section>
+
+    <section class="live">
+      <div class="row">
+        <div class="sec-title">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/></svg>
+          <h2>Камера</h2>
+        </div>
+        <button id="check-video" type="button">Проверить видео</button>
+      </div>
+      <select id="video-input" aria-label="Выбрать камеру" hidden></select>
+      <video id="camera" autoplay muted playsinline hidden></video>
+      <p id="video-state" aria-live="polite">Покажем изображение после разрешения доступа.</p>
+      <div class="permission"><span id="video-permission"></span><button id="video-settings" type="button" hidden>Настройки камеры</button></div>
+      <div class="signal" id="video-signal" hidden>
+        <span>На экране</span><strong id="video-rate">Ждём кадр…</strong>
+      </div>
+    </section>
+
+    <section class="live">
+      <div class="row">
+        <div class="sec-title">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg>
+          <h2>Микрофон</h2>
+        </div>
+        <button id="check-audio" type="button">Проверить звук</button>
+      </div>
+      <select id="audio-input" aria-label="Выбрать микрофон" hidden></select>
+      <p id="audio-state" aria-live="polite">Уровень сигнала без записи и вывода звука.</p>
+      <div class="permission"><span id="audio-permission"></span><button id="audio-settings" type="button" hidden>Настройки микрофона</button></div>
+      <div class="signal" id="audio-signal" hidden>
+        <span>Пик сигнала</span><strong id="audio-peak">Ждём звук…</strong>
+        <meter id="level" min="-60" max="0" value="-60" aria-label="Пиковый уровень микрофона в дБFS"></meter>
+        <div class="scale" aria-hidden="true"><span>−60</span><span>−45</span><span>−30</span><span>−15</span><span>0</span></div>
+        <p id="audio-hint"></p>
+        <div class="history">
+          <div class="scale"><span>Уровень за 10 секунд</span><span>Сейчас</span></div>
+          <canvas id="peaks" width="720" height="152" aria-hidden="true"></canvas>
+        </div>
+        <div class="listen">
+          <button type="button" id="listen" aria-pressed="false" aria-describedby="echo">Прослушать</button>
+          <p id="echo">Используйте наушники, чтобы избежать эха.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="wide media-inventory">
+      <div class="row wrap">
+        <div class="sec-title">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+          <h2>Инвентарь медиаустройств</h2>
+        </div>
+        <span id="virtual-media-badge" class="leak-badge">—</span>
+      </div>
+      <p id="media-devices-summary" class="detail">Запрос списка устройств…</p>
+    </section>
+
+    <section id="media-library" hidden></section>
+
+    <section id="geo-section" class="live" aria-labelledby="geo-heading">
+      <div class="row wrap">
+        <div class="sec-title">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+          <h2 id="geo-heading">Геолокация</h2>
+        </div>
+        <div class="btn-group">
+          <button id="check-geo" type="button">Проверить гео</button>
+          <button id="watch-geo" type="button" aria-pressed="false">Следить</button>
+        </div>
+      </div>
+      <p id="geo-state" aria-live="polite">Нажмите «Проверить гео» для запроса координат в этой вкладке.</p>
+      <div class="permission"><span id="geo-permission"></span><span id="geo-match" class="leak-badge">—</span></div>
+      <dl class="kv-grid compact">
+        <div><dt>Ожидаемые (профиль)</dt><dd id="geo-expected">—</dd></div>
+        <div><dt>Широта</dt><dd id="geo-lat">—</dd></div>
+        <div><dt>Долгота</dt><dd id="geo-lon">—</dd></div>
+        <div><dt>Точность</dt><dd id="geo-acc">—</dd></div>
+        <div><dt>Высота / скорость</dt><dd id="geo-extra">—</dd></div>
+      </dl>
+    </section>
+
+    <section id="webrtc-section" class="live" aria-labelledby="webrtc-heading">
+      <div class="row wrap">
+        <div class="sec-title">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 2.8 2.8 15.2 0 18M12 3c-2.8 2.8-2.8 15.2 0 18"/></svg>
+          <h2 id="webrtc-heading">WebRTC и сеть</h2>
+        </div>
+        <button id="check-stun" type="button">Проверить STUN</button>
+      </div>
+      <p id="webrtc-state" aria-live="polite">Локальная проверка ICE-кандидатов без внешних запросов.</p>
+      <dl class="kv-grid compact">
+        <div><dt>Режим профиля</dt><dd id="webrtc-mode">—</dd></div>
+        <div><dt>RTCPeerConnection</dt><dd id="webrtc-api">—</dd></div>
+        <div><dt>Утечка IP</dt><dd id="webrtc-leak">—</dd></div>
+      </dl>
+      <ul id="webrtc-candidates" class="mono-list"></ul>
+    </section>
+
+    <section class="wide" aria-labelledby="fp-heading">
+      <div class="sec-title" style="margin-bottom:14px">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 16 0M7 12a5 5 0 0 1 10 0M10 12a2 2 0 0 1 4 0M12 12v8"/></svg>
+        <h2 id="fp-heading">Отпечатки BrowserLeaks (Canvas · Audio · WebGL · Navigator)</h2>
+      </div>
+      <div class="fp-grid">
+        <div class="fp-card">
+          <div class="row"><h3>Canvas 2D</h3><span id="fp-canvas-noise" class="leak-badge">—</span></div>
+          <canvas id="fp-canvas" width="280" height="64" aria-label="Тестовый рисунок Canvas"></canvas>
+          <code id="fp-canvas-hash" class="hash">—</code>
+        </div>
+        <div class="fp-card">
+          <div class="row"><h3>AudioContext</h3><span id="fp-audio-noise" class="leak-badge">—</span></div>
+          <p class="detail">OfflineAudioContext · Oscillator 10 кГц + Compressor</p>
+          <code id="fp-audio-sum" class="hash">Сумма: —</code>
+          <code id="fp-audio-hash" class="hash">—</code>
+        </div>
+        <div class="fp-card">
+          <div class="row"><h3>WebGL / WebGPU</h3><span id="fp-webgpu" class="leak-badge">—</span></div>
+          <dl class="kv-stack">
+            <div><dt>Vendor</dt><dd id="fp-webgl-vendor">—</dd></div>
+            <div><dt>Renderer</dt><dd id="fp-webgl-renderer">—</dd></div>
+            <div><dt>Версия / GLSL</dt><dd id="fp-webgl-version">—</dd></div>
+            <div><dt>Max Texture / Ext</dt><dd id="fp-webgl-limits">—</dd></div>
+          </dl>
+          <code id="fp-webgl-hash" class="hash">—</code>
+        </div>
+      </div>
+      <dl class="kv-grid navigator-grid">
+        <div><dt>User-Agent</dt><dd id="fp-ua">—</dd></div>
+        <div><dt>Platform / Vendor</dt><dd id="fp-platform">—</dd></div>
+        <div><dt>WebDriver</dt><dd id="fp-webdriver">—</dd></div>
+        <div><dt>Client Hints (UA-CH)</dt><dd id="fp-uach">—</dd></div>
+        <div><dt>Экран / Viewport / DPR</dt><dd id="fp-screen">—</dd></div>
+        <div><dt>CPU / RAM / Touch</dt><dd id="fp-hw">—</dd></div>
+        <div><dt>Часовой пояс / Сдвиг</dt><dd id="fp-tz">—</dd></div>
+        <div><dt>Локаль / Языки</dt><dd id="fp-langs">—</dd></div>
+      </dl>
+    </section>
+
+    <section class="link-test">
+      <div class="row"><h2>Очистка ссылок</h2><button id="test-link" type="button">Проверить</button></div>
+      <input id="sample-url" aria-label="Ссылка для проверки" value="https://example.org/?utm_source=test&amp;page=2&amp;gclid=demo" spellcheck="false" autocomplete="off" maxlength="8192">
+      <div id="link-result" aria-live="polite">
+        <div id="link-before" hidden><p>Исходная ссылка</p><code id="original-url"></code></div>
+        <div><p id="link-count"></p><output id="clean-url"></output></div>
+      </div>
+    </section>
+
+    <section class="browser-state" aria-labelledby="browser-heading">
+      <h2 id="browser-heading">В этой вкладке</h2>
+      <dl>
+        <div><dt>Язык</dt><dd id="page-language"></dd></div>
+        <div><dt>Do Not Track</dt><dd id="page-dnt"></dd></div>
+        <div><dt>Масштаб</dt><dd id="page-zoom"></dd></div>
+        <div><dt>Cookie</dt><dd id="page-cookies"></dd></div>
+        <div><dt>Сеть</dt><dd id="page-online"></dd></div>
+      </dl>
+    </section>
+
+    <section class="browser-state" aria-labelledby="emulation-heading">
+      <h2 id="emulation-heading">Эмуляция профиля</h2>
+      <dl id="emulation-fields">
+        <div><dt>CPU</dt><dd id="emu-cpu"></dd></div>
+        <div><dt>Ядер</dt><dd id="emu-cores"></dd></div>
+        <div><dt>RAM (ГБ)</dt><dd id="emu-ram"></dd></div>
+        <div><dt>GPU</dt><dd id="emu-gpu"></dd></div>
+        <div><dt>Устройство</dt><dd id="emu-device"></dd></div>
+      </dl>
+    </section>
+
+    <section aria-labelledby="summary">
+      <div class="row"><h2 id="summary" aria-live="polite">Проверка…</h2><span id="elapsed"></span></div>
+      <progress id="progress" value="0" max="1" aria-label="Ход проверки"></progress>
+      <ol id="results"></ol>
+    </section>
+
+    <section aria-labelledby="log-title">
+      <div class="row"><h2 id="log-title">Журнал</h2><button id="clear" type="button">Очистить</button></div>
+      <pre id="log" role="log"></pre>
+      <div class="export">
+        <button id="save" type="button" disabled>Скачать отчёт JSON</button>
+        <p>Полный отчёт диагностики: утечки, отпечатки, WebRTC, гео, медиа, проверки вкладки и журнал. Имя профиля добавляется только при включённой галочке выше.</p>
+      </div>
+    </section>
+
+    <p>Проверки относятся к локальной вкладке диагностики Hutr. Внешний STUN-запрос выполняется только по нажатию кнопки «Проверить STUN».</p>
+  </main>
+</body>
+</html>

@@ -1,3 +1,6 @@
+pub mod error;
+pub use error::SdkError;
+
 use anyhow::{ensure, Context, Result};
 use reqwest::{Client as Http, Response};
 use serde::{Deserialize, Serialize};
@@ -6,6 +9,113 @@ use url::Url;
 use uuid::Uuid;
 
 pub type ScenarioInputs = std::collections::BTreeMap<String, String>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CookieFormat {
+    #[default]
+    Json,
+    Netscape,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CookieRecord {
+    pub name: String,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub secure: bool,
+    #[serde(default)]
+    pub http_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_site: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CookieRobotSpec {
+    pub urls: Vec<String>,
+    #[serde(default = "default_dwell_secs")]
+    pub dwell_secs: u64,
+    #[serde(default)]
+    pub headless: bool,
+    #[serde(default)]
+    pub close_after: bool,
+}
+
+fn default_dwell_secs() -> u64 {
+    4
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickProfileSpec {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub browser: Option<String>,
+    #[serde(default)]
+    pub os: Option<String>,
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub disposable: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CursorMoveSpec {
+    #[serde(alias = "selector")]
+    pub selector: Option<String>,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    #[serde(alias = "from_x")]
+    pub from_x: Option<f64>,
+    #[serde(alias = "from_y")]
+    pub from_y: Option<f64>,
+    #[serde(alias = "duration_ms")]
+    pub duration_ms: Option<u64>,
+    pub click: bool,
+    #[serde(alias = "scroll_y")]
+    pub scroll_y: i32,
+    #[serde(alias = "show_cursor")]
+    pub show_cursor: Option<bool>,
+    pub tab: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyProbeReport {
+    pub ip: Option<String>,
+    pub country: Option<String>,
+    pub latency_ms: Option<u64>,
+    pub suggested_timezone: Option<String>,
+    pub suggested_locale: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusCatalogItem {
+    pub label: String,
+    pub color: u8,
+    pub position: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderCatalogItem {
+    pub name: String,
+    pub position: u32,
+    pub pinned: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExtensionInfo {
@@ -307,6 +417,40 @@ pub enum StopState {
 pub struct StopResult {
     pub id: Uuid,
     pub state: StopState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SyncOptions {
+    pub clicks: bool,
+    pub scroll: bool,
+    pub keyboard: bool,
+    pub navigation: bool,
+    pub jitter: bool,
+}
+
+impl Default for SyncOptions {
+    fn default() -> Self {
+        Self {
+            clicks: true,
+            scroll: true,
+            keyboard: true,
+            navigation: true,
+            jitter: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SyncStatus {
+    pub active: bool,
+    pub paused: bool,
+    pub master: Option<Uuid>,
+    pub followers: Vec<Uuid>,
+    pub options: SyncOptions,
+    pub synced_events: u64,
+    pub last_action: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -685,5 +829,55 @@ impl Client {
             .send()
             .await?
             .error_for_status()?)
+    }
+
+    pub async fn get_cookies(&self, id: Uuid) -> Result<Vec<CookieRecord>> {
+        let response = self.call(json!({"method":"get_cookies","id":id})).await?;
+        serde_json::from_value(response["cookies"].clone()).context("Invalid cookies response")
+    }
+
+    pub async fn import_cookies_text(&self, id: Uuid, text: &str) -> Result<usize> {
+        let response = self
+            .call(json!({"method":"import_cookies_text","id":id,"text":text}))
+            .await?;
+        response["imported"]
+            .as_u64()
+            .and_then(|v| usize::try_from(v).ok())
+            .context("Missing imported cookie count")
+    }
+
+    pub async fn export_cookies(&self, id: Uuid, format: CookieFormat) -> Result<String> {
+        let response = self
+            .call(json!({"method":"export_cookies","id":id,"format":format}))
+            .await?;
+        Ok(response["data"].as_str().context("Missing exported cookies")?.to_owned())
+    }
+
+    pub async fn clear_cookies(&self, id: Uuid) -> Result<()> {
+        self.call(json!({"method":"clear_cookies","id":id})).await?;
+        Ok(())
+    }
+
+    pub async fn quick_create_profile(&self, spec: &QuickProfileSpec) -> Result<Uuid> {
+        let response = self
+            .call(json!({"method":"quick_create_profile","spec":spec}))
+            .await?;
+        serde_json::from_value(response["id"].clone()).context("Missing new profile ID")
+    }
+
+    pub async fn cookie_robot(&self, id: Uuid, spec: &CookieRobotSpec) -> Result<Value> {
+        self.call(json!({"method":"cookie_robot","id":id,"spec":spec}))
+            .await
+    }
+
+    pub async fn move_cursor(&self, id: Uuid, spec: &CursorMoveSpec) -> Result<Value> {
+        self.call(json!({"method":"move_cursor","id":id,"spec":spec}))
+            .await
+    }
+
+    pub async fn delete_profile(&self, id: Uuid, wipe_disk: bool) -> Result<()> {
+        self.call(json!({"method":"delete_profile","id":id,"wipeDisk":wipe_disk}))
+            .await?;
+        Ok(())
     }
 }
