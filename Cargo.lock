@@ -1762,30 +1762,86 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
-name = "hutr-browser"
-version = "1.4.0"
+name = "hutr-core"
+version = "1.4.1"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "calamine",
+ "chrono",
+ "chrono-tz",
+ "csv",
+ "dirs",
+ "hutr-sdk",
+ "rand 0.8.8",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "url",
+ "uuid",
+ "zip 8.6.0",
+]
+
+[[package]]
+name = "hutr-desktop"
+version = "1.4.1"
+dependencies = [
+ "anyhow",
+ "dirs",
+ "hutr-core",
+ "hutr-launcher",
+ "hutr-mcp",
+ "hutr-sdk",
+ "hutr-ui",
+ "png",
+ "ring",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "hutr-fingerprint"
+version = "1.4.1"
+dependencies = [
+ "anyhow",
+ "fs2",
+ "hutr-core",
+ "png",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "url",
+ "uuid",
+ "zip 8.6.0",
+]
+
+[[package]]
+name = "hutr-launcher"
+version = "1.4.1"
 dependencies = [
  "ab_glyph",
  "anyhow",
  "axum",
  "base64 0.22.1",
  "bytes",
- "calamine",
- "chrono",
- "chrono-tz",
- "csv",
  "dirs",
- "eframe",
  "epaint_default_fonts",
  "flate2",
  "fs2",
  "futures-util",
  "http-body-util",
+ "hutr-core",
+ "hutr-fingerprint",
+ "hutr-proxy",
  "hutr-sdk",
- "hyper",
- "hyper-util",
+ "hutr-store",
+ "hutr-vault",
  "image",
- "keepass",
  "keyring",
  "libc",
  "mime_guess",
@@ -1794,16 +1850,160 @@ dependencies = [
  "rand 0.8.8",
  "reqwest",
  "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "url",
+ "uuid",
+ "windows",
+ "windows-sys 0.61.2",
+ "winit",
+ "zip 8.6.0",
+]
+
+[[package]]
+name = "hutr-mcp"
+version = "1.4.1"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "hutr-core",
+ "hutr-launcher",
+ "hutr-proxy",
+ "hutr-sdk",
+ "hutr-store",
+ "hutr-vault",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "hutr-proxy"
+version = "1.4.1"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bytes",
+ "http-body-util",
+ "hutr-core",
+ "hutr-sdk",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "uuid",
+ "webpki-roots",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "hutr-sdk"
+version = "1.4.1"
+dependencies = [
+ "anyhow",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "hutr-store"
+version = "1.4.1"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "fs2",
+ "hutr-core",
+ "hutr-sdk",
+ "keyring",
+ "rand 0.8.8",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
- "tokio-rustls",
- "tokio-stream",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "hutr-tests"
+version = "1.4.1"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "hutr-core",
+ "hutr-fingerprint",
+ "hutr-launcher",
+ "hutr-mcp",
+ "hutr-proxy",
+ "hutr-sdk",
+ "hutr-store",
+ "hutr-vault",
+ "serde_json",
+ "tempfile",
+ "tokio",
  "url",
  "uuid",
- "webpki-roots",
+ "zip 8.6.0",
+]
+
+[[package]]
+name = "hutr-ui"
+version = "1.4.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
+ "dirs",
+ "eframe",
+ "flate2",
+ "fs2",
+ "futures-util",
+ "hutr-core",
+ "hutr-fingerprint",
+ "hutr-launcher",
+ "hutr-mcp",
+ "hutr-proxy",
+ "hutr-sdk",
+ "hutr-store",
+ "hutr-vault",
+ "image",
+ "percent-encoding",
+ "png",
+ "rand 0.8.8",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "uuid",
  "windows",
  "windows-sys 0.61.2",
  "winit",
@@ -1812,15 +2012,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "hutr-sdk"
-version = "1.4.0"
+name = "hutr-vault"
+version = "1.4.1"
 dependencies = [
  "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "fs2",
+ "hutr-core",
+ "hutr-fingerprint",
+ "keepass",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
  "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

@@ -1,5 +1,5 @@
 use super::*;
-use hutr_browser::sdk::{StopState, StopTarget};
+use hutr_sdk::{StopState, StopTarget};
 
 #[tokio::test]
 async fn selenium_rows_show_owner_and_tab_count_without_stop_action() -> Result<()> {

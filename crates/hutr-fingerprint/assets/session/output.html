@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self' http://127.0.0.1:*; style-src 'self'; font-src 'self'; media-src blob:; base-uri 'none'">
+  <title>Выход Hutr</title>
+  <link rel="stylesheet" href="session.css">
+  <script defer src="library.js"></script>
+  <script defer src="video-source.js"></script>
+  <script defer src="device-output.js"></script>
+  <script defer src="sources.js"></script>
+</head>
+<body class="source-output">
+  <video id="picture" playsinline loop></video>
+  <audio id="sound" loop></audio>
+  <button id="resume-output" hidden>Начать воспроизведение</button>
+  <p id="output-error" role="alert"></p>
+</body>
+</html>

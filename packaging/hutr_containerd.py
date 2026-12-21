@@ -3,6 +3,7 @@ import json
 import os
 import re
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -21,6 +22,45 @@ ARCHIVE_SIZE = 902533120
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def host_arch():
+    machine = os.uname().machine
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine)
+    require(arch is not None, f"Unsupported Linux architecture: {machine}")
+    return arch
+
+
+def image_spec(override_path=Path("/etc/hutr/chromium-image.json")):
+    if not override_path.is_file():
+        return IMAGE, MANIFEST, ARCHIVE_SHA256, ARCHIVE_SIZE, "amd64"
+    info = override_path.lstat()
+    require(
+        stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not (info.st_mode & 0o022),
+        "Image override manifest must be a root-owned regular file",
+    )
+    data = json.loads(override_path.read_text(encoding="utf-8"))
+    arch = data.get("arch")
+    image = data.get("image")
+    manifest = data.get("manifest")
+    sha256 = data.get("sha256")
+    size = data.get("size")
+    require(arch in ("amd64", "arm64"), "Invalid image override architecture")
+    require(
+        isinstance(image, str)
+        and re.fullmatch(r"localhost/hutr/chromium:[0-9]{8}T[0-9]{6}Z-(amd64|arm64)", image),
+        "Invalid image override reference",
+    )
+    require(
+        isinstance(manifest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", manifest),
+        "Invalid image override manifest digest",
+    )
+    require(
+        isinstance(sha256, str) and re.fullmatch(r"[0-9a-f]{64}", sha256),
+        "Invalid image override archive SHA-256",
+    )
+    require(isinstance(size, int) and size > 0, "Invalid image override archive size")
+    return image, manifest, sha256, size, arch
 
 
 def read_content(ctr, digest, *, metadata=False, size=None):

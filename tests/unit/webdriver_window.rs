@@ -49,7 +49,7 @@ fn rejects_bad_window_rect_before_changing_window_state() {
 async fn visible_window_round_trip() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let profile = dir.path().join(uuid::Uuid::new_v4().to_string());
-    let settings = crate::model::ProfileSettings {
+    let settings = hutr_core::model::ProfileSettings {
         name: "Hutr · проверка окна".into(),
         ..Default::default()
     };
@@ -58,7 +58,6 @@ async fn visible_window_round_trip() -> Result<()> {
         &profile,
         dir.path(),
         &settings,
-        &[],
         None,
         false,
     )

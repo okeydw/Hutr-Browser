@@ -7,8 +7,8 @@ mod services;
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 #[ignore = "requires bundled Chromium and graphical Hutr-Runtime"]
 async fn local_and_container_window_parity() -> Result<()> {
-    use crate::extensions::{Extension, Library};
-    use crate::storage::desk::Bookmark;
+    use hutr_fingerprint::extensions::{Extension, Library};
+    use hutr_core::Bookmark;
     let dir = tempfile::tempdir()?;
     let data = dir.path();
     let manager = Manager::open(data.into(), Some(crate::engine::find_chromium()?), false, 1)?;
@@ -43,7 +43,7 @@ async fn local_and_container_window_parity() -> Result<()> {
             if guest {
                 let home = data.join("start.html");
                 std::fs::write(&home, "<title>Hutr Custom</title>")?;
-                crate::homepage::Home::File.save(data, Some(&home))?;
+                hutr_core::homepage::Home::File.save(data, Some(&home))?;
                 manager.set_profile_extensions(&[id], &[])?;
                 manager.start_default(id).await?;
                 let tabs = manager.session(id)?.browser.scenario_tabs().await?;
@@ -112,8 +112,8 @@ async fn isolated_chromium_gpu_and_internet() -> Result<()> {
         manager.session(id)?.browser.check_site_controls().await?;
         eprintln!("Language, Do Not Track, camera, microphone and location restrictions OK");
         ensure!(manager.session(id)?.browser.has_tabs());
-        use crate::mcp::actions::Action as Shared;
-        use crate::workspace::Options;
+        use crate::copilot::actions::Action as Shared;
+        use hutr_core::workspace::Options;
         let off = Options::default();
         let on = Options { mcp:true, ..off.clone() };
         ensure!(manager.shared_tabs(id).await.is_err());

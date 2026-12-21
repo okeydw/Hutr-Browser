@@ -1,6 +1,6 @@
 use super::*;
 #[cfg(not(windows))]
-use crate::model::{Privacy, Referer};
+use hutr_core::model::{Privacy, Referer};
 
 #[test]
 fn site_preferences_are_reversible_and_private() -> Result<()> {

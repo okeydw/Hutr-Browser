@@ -25,7 +25,7 @@ fn summary_counts_measurements_only_for_enabled_members() {
 
 #[tokio::test]
 async fn check_saved_proxy_uses_real_response_and_detects_loss() -> Result<()> {
-    use crate::model::Probe;
+    use hutr_core::model::Probe;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,

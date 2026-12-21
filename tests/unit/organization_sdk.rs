@@ -1,5 +1,5 @@
 use super::*;
-use hutr_browser::sdk::{
+use hutr_sdk::{
     Client, JournalFilter, ProfileChanges, ProfileCopy, ProfileOptions, ProfileRuntime,
     SearchProvider, StartPages, StartupChanges, StopResult, StopState, StopTarget, WindowSize,
 };
@@ -29,7 +29,7 @@ async fn test_client(
 
 #[tokio::test]
 async fn extension_selection_via_rust_sdk() -> Result<()> {
-    use crate::extensions::Library;
+    use hutr_fingerprint::extensions::Library;
     let dir = tempfile::tempdir()?;
     let manager = Manager::open(dir.path().into(), None, true, 1)?;
     let folder = dir.path().join("addon");
@@ -63,7 +63,7 @@ async fn extension_selection_via_rust_sdk() -> Result<()> {
 
 #[tokio::test]
 async fn sdk_operation_retries_and_conflicts() -> Result<()> {
-    use hutr_browser::sdk::OperationState;
+    use hutr_sdk::OperationState;
     let dir = tempfile::tempdir()?;
     let manager = Manager::open(dir.path().into(), None, true, 1)?;
     let (client, server) = test_client(manager.clone(), &dir).await?;
@@ -162,7 +162,7 @@ async fn sdk_scenario_catalog_omits_step_values() -> Result<()> {
     ]).await?;
     assert_eq!(client.list_scenarios().await?[0].inputs, ["city"]);
     for (inputs, message) in [
-        (hutr_browser::sdk::ScenarioInputs::default(), "Заполните переменную city"),
+        (hutr_sdk::ScenarioInputs::default(), "Заполните переменную city"),
         ([("city".into(), "x".repeat(8193))].into(), "длиннее 8 КиБ"),
     ] {
         let error = client.start_batch_with_inputs(&[profile], scenario, &inputs).await.unwrap_err();
@@ -177,13 +177,13 @@ async fn sdk_scenario_catalog_omits_step_values() -> Result<()> {
 #[ignore = "uses two temporary Chromium profiles and a local HTML form"]
 async fn sdk_binds_inputs_for_each_batch_profile() -> Result<()> {
     use anyhow::Context;
-    use hutr_browser::sdk::{RunState, ScenarioInputs};
+    use hutr_sdk::{RunState, ScenarioInputs};
     let dir = tempfile::tempdir()?;
     let manager = Manager::open(dir.path().into(), None, true, 2)?;
     let file = dir.path().join("form.html");
     std::fs::write(&file, r#"<!doctype html><meta charset="utf-8"><input id="city"
         oninput="document.querySelector('p').textContent=this.value"><p></p>"#)?;
-    crate::homepage::Home::File.save(dir.path(), Some(&file))?;
+    hutr_core::homepage::Home::File.save(dir.path(), Some(&file))?;
     let (client, server) = test_client(manager.clone(), &dir).await?;
     let result = async {
         let one = client.create_profile("Первая форма", ProfileRuntime::Local).await?;
@@ -220,7 +220,7 @@ async fn sdk_binds_inputs_for_each_batch_profile() -> Result<()> {
 #[tokio::test]
 #[ignore = "uses a temporary headless Chromium"]
 async fn sdk_waits_for_one_scenario_without_replaying() -> Result<()> {
-    use hutr_browser::sdk::RunState;
+    use hutr_sdk::RunState;
     let dir = tempfile::tempdir()?;
     let manager = Manager::open(dir.path().into(), None, true, 1)?;
     let (client, server) = test_client(manager.clone(), &dir).await?;
@@ -654,7 +654,7 @@ async fn sdk_startup_edits_are_atomic_and_preserve_unrelated_values() -> Result<
 
 #[tokio::test]
 async fn catalog_filters_profile_metadata_without_exposing_private_fields() -> Result<()> {
-    use hutr_browser::sdk::CatalogFilter;
+    use hutr_sdk::CatalogFilter;
 
     let dir = tempfile::tempdir()?;
     let manager = Manager::open(dir.path().into(), None, true, 1)?;

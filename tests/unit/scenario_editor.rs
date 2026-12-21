@@ -30,7 +30,7 @@ async fn launcher_binds_one_input_to_multiple_steps() -> Result<()> {
     let file = dir.path().join("test.html");
     std::fs::write(&file, r#"<!doctype html><meta charset="utf-8"><input id="city"
         oninput="document.querySelector('p').textContent=this.value"><p></p>"#)?;
-    crate::homepage::Home::File.save(dir.path(), Some(&file))?;
+    hutr_core::homepage::Home::File.save(dir.path(), Some(&file))?;
     let id = manager.save("profile", None, json!({"name":"Окно теста"}))?;
     let scenario = manager.save("scenario", None, json!({"name":"Тест формы","steps":[
         {"action":"fill","selector":"#city","value":"{{city}}","template":true},
@@ -69,33 +69,23 @@ async fn launcher_binds_one_input_to_multiple_steps() -> Result<()> {
 }
 
 #[tokio::test]
-async fn scenario_edit_script_and_timeout() -> Result<()> {
+async fn scenario_edit_action_and_timeout() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let manager = Manager::open(dir.path().into(), None, true, 1)?;
-    let script = manager.save(
-        "script",
-        None,
-        json!({"name":"Чтение заголовка","phase":"manual","enabled":true,
-        "source":"return document.title","allowedOrigins":["http://localhost:8000"]}),
-    )?;
     let id = manager.save(
         "scenario",
         None,
-        json!({"name":"Мой тест","steps":[{"action":"open","url":"http://localhost:8000/"}]}),
+        json!({"name":"Мой тест","steps":[{"action":"wait","selector":"#submit"}]}),
     )?;
     let mut panel = Panel::new(&manager, dir.path(), 1200., 860., false, Page::Scenarios)?;
     panel.click("Мой тест");
-    panel.click("Открыть страницу");
-    panel.click("Выполнить JS-скрипт");
-    panel.click("Выберите скрипт");
-    panel.click("Чтение заголовка");
+    panel.click("Дождаться элемента");
+    panel.click("Нажать");
     panel.click("По умолчанию");
     panel.draw(vec![Event::Text("3000".into())]);
-    panel.click("{\"title\"");
-    panel.draw(vec![Event::Text(r#"{"x":5}"#.into())]);
     panel.click("Сохранить");
     panel.wait_saved().await;
-    let step = json!({"action":"script","id":script,"args":{"x":5},"timeout_ms":3000});
+    let step = json!({"action":"click","selector":"#submit","timeout_ms":3000});
     assert_eq!(
         manager.state()?["config"]["scenarios"][id.to_string()]["steps"][0],
         step
@@ -304,7 +294,7 @@ async fn scenario_two_tabs_and_results() -> Result<()> {
         let run = manager.run(id, slow, Some(second.clone()))?;
         let ambiguous = wait_run(&manager, Some(run), "ambiguous").await?;
         assert!(ambiguous["error"].as_str().unwrap().contains("200 мс"));
-        manager.control(run, crate::manager::Control::Skip)?;
+        manager.control(run, hutr_launcher::manager::Control::Skip)?;
         let failed = wait_run(&manager, Some(run), "failed").await?;
         assert!(failed["error"].as_str().unwrap().contains("200 мс"));
         assert_eq!(failed["results"], json!([{"skipped":true}]));
@@ -445,7 +435,7 @@ async fn scenario_conditions_in_chromium() -> Result<()> {
         }))?;
         let run = manager.run(profile, hanging, None)?;
         wait_run(&manager, Some(run), "running").await?;
-        manager.control(run, crate::manager::Control::Cancel)?;
+        manager.control(run, hutr_launcher::manager::Control::Cancel)?;
         wait_run(&manager, Some(run), "cancelled").await?;
         Ok::<_, anyhow::Error>(())
     }.await;

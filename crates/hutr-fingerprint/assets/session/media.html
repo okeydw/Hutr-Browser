@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; media-src blob:; base-uri 'none'; form-action 'none'">
+  <title>Видео и звук · Hutr</title>
+  <link rel="stylesheet" href="session.css">
+  <script defer src="media-timeline.js"></script>
+  <script defer src="waveform.js"></script>
+  <script defer src="playback-monitor.js"></script>
+  <script defer src="media.js"></script>
+</head>
+<body class="media">
+  <header>
+    <img class="mark" src="hutr.svg" alt="Hutr">
+    <span>Локальный просмотр</span>
+  </header>
+  <main>
+    <h1>Видео и звук</h1>
+    <p>Перетащите файлы в строки ниже или выберите их на устройстве. Всё останется в этой вкладке.</p>
+    <div class="transport" hidden>
+      <div class="playback">
+        <button type="button" id="play" aria-label="Воспроизвести вместе">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l13 8-13 8Z"/></svg>
+        </button>
+        <button type="button" id="align" title="Воспроизвести с выбранных отметок видео и звука">С текущих позиций</button>
+        <span id="clock"></span>
+        <select id="speed" aria-label="Скорость воспроизведения" title="Скорость воспроизведения" hidden>
+          <option value="0.5">0,5×</option><option value="0.75">0,75×</option>
+          <option value="1" selected>1×</option><option value="1.25">1,25×</option>
+          <option value="1.5">1,5×</option><option value="2">2×</option>
+        </select>
+        <div class="gain" hidden>
+          <button type="button" id="mute" class="icon" aria-label="Выключить звук" title="Выключить звук">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M16 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/></svg>
+          </button>
+          <input type="range" min="0" max="100" step="1" id="volume" aria-label="Громкость звука">
+        </div>
+        <button type="button" id="split" hidden>Раздельно</button>
+      </div>
+      <div class="timeline" hidden>
+        <svg aria-hidden="true">
+          <rect y="19" width="100%" height="6" rx="3" class="rail"/>
+          <rect y="19" width="0" height="6" rx="3" class="elapsed"/>
+          <g id="limits">
+            <rect y="14" width="0" height="16" rx="3" class="selection"/>
+            <line id="begin-line" y1="13" y2="31"/>
+            <line id="end-line" y1="13" y2="31"/>
+          </g>
+        </svg>
+        <input type="range" id="position" min="0" step="0.01" value="0" aria-label="Общая позиция" hidden>
+      </div>
+      <div class="marks" hidden>
+        <button type="button" id="mark-in" title="Отметить начало фрагмента здесь">Начало <span></span></button>
+        <button type="button" id="mark-out" title="Отметить конец фрагмента здесь">Конец <span></span></button>
+        <button type="button" id="reset" class="icon" title="Сбросить границы фрагмента" aria-label="Сбросить границы фрагмента">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 6M4 4v6h6"/></svg>
+        </button>
+        <button type="button" id="repeat" aria-pressed="false" title="Повторять выбранный фрагмент">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 3 4 4-4 4M4 11V9a2 2 0 0 1 2-2h13m-10 14-4-4 4-4m11 0v2a2 2 0 0 1-2 2H5"/></svg>
+          Повтор
+        </button>
+      </div>
+      <p role="status" id="hint"></p>
+    </div>
+    <details id="playback-monitor" hidden>
+      <summary>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>
+        <span>Проверка воспроизведения</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </summary>
+      <div class="readings">
+        <div id="frame-stats">
+          <span>Частота кадров</span>
+          <strong id="file-fps">—</strong>
+          <span id="file-drops"></span>
+        </div>
+        <div id="sync-stats">
+          <span>Расхождение</span>
+          <strong id="file-skew">—</strong>
+          <span id="file-leading"></span>
+        </div>
+        <div id="sound-stats">
+          <span id="file-source">Звук</span>
+          <strong id="file-peak">—</strong>
+          <meter id="file-meter" min="-60" max="0" value="-60" aria-label="Пик звука в дБFS"></meter>
+        </div>
+      </div>
+    </details>
+    <div class="sources">
+      <section aria-labelledby="video-title">
+        <div class="source-row">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="M16 10l6-3v10l-6-3"/></svg>
+          <div class="source-info">
+            <h2 id="video-title">Видео</h2>
+            <span class="filename" hidden></span>
+            <p role="status">MP4, MOV, WebM</p>
+          </div>
+          <label><input type="file" id="clip" aria-label="Выбрать видео" accept="video/*,.mov,.mp4,.webm"><span>Выбрать видео</span></label>
+          <button type="button" class="remove" aria-label="Убрать видео" title="Убрать видео" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg>
+          </button>
+        </div>
+        <video aria-label="Просмотр видео" hidden playsinline controls preload="metadata"></video>
+      </section>
+      <section aria-labelledby="audio-title">
+        <div class="source-row">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-16v20m5-15v10m4-7v4"/></svg>
+          <div class="source-info">
+            <h2 id="audio-title">Звук</h2>
+            <span class="filename" hidden></span>
+            <p role="status">MP3, M4A, WAV или звуковая дорожка видео</p>
+          </div>
+          <label><input type="file" id="track" aria-label="Выбрать звук" accept="audio/*,video/*,.mp3,.m4a,.wav,.mov,.mp4,.webm"><span>Выбрать звук</span></label>
+          <button type="button" class="remove" aria-label="Убрать звук" title="Убрать звук" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg>
+          </button>
+        </div>
+        <button type="button" id="reuse" hidden>Взять звук из видео</button>
+        <div class="waveform" hidden>
+          <canvas aria-hidden="true"></canvas>
+          <input type="range" min="0" step="0.01" value="0" aria-label="Позиция на звуковой волне">
+        </div>
+        <audio aria-label="Прослушивание звука" hidden controls preload="metadata"></audio>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

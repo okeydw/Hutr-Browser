@@ -131,7 +131,7 @@ async fn batch_start_scenario_launcher_runs_only_closed_profiles() -> Result<()>
         r#"<!doctype html><meta charset="utf-8"><input id="city"
         oninput="document.querySelector('p').textContent=this.value"><p>Исходный текст</p>"#,
     )?;
-    crate::homepage::Home::File.save(dir.path(), Some(&file))?;
+    hutr_core::homepage::Home::File.save(dir.path(), Some(&file))?;
     let existing = manager.save("profile", None, json!({"name":"Открытая форма"}))?;
     let one = manager.save("profile", None, json!({"name":"Альфа"}))?;
     let two = manager.save("profile", None, json!({"name":"Бета"}))?;

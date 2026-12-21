@@ -80,7 +80,7 @@ def engine_digest(engine):
 def signature(launcher, archive, engine, gui):
     files = [
         launcher, ROOT / "LICENSE", CONFIG, VERSION, ROOT / "Cargo.lock", ROOT / "Cargo.toml",
-        ROOT / "build.rs", ROOT / "packaging/windows_setup.rs", Path(__file__),
+        ROOT / "apps/hutr-desktop/build.rs", ROOT / "packaging/windows_setup.rs", Path(__file__),
         ROOT / "scripts/package.py", ROOT / "scripts/windows_msi.py", ROOT / "packaging/sing-box.json",
         SMOKE / "smoke-setup.py", SMOKE / "smoke-portable.py", SMOKE / "packaged_scenarios.py",
     ]
