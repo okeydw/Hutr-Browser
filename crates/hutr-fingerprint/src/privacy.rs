@@ -7,9 +7,81 @@ use hutr_core::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
+
+#[derive(Default)]
+struct ExpandedRules {
+    domains: Vec<String>,
+    regexes: Vec<String>,
+    keywords: Vec<String>,
+}
+
+fn expand_rules(
+    entries: &[String],
+    geo_rules: &BTreeMap<String, Vec<String>>,
+    rule_categories: &BTreeMap<String, Vec<String>>,
+) -> ExpandedRules {
+    let mut out = ExpandedRules::default();
+    for entry in entries {
+        if entry.starts_with("geosite:") || entry.starts_with("ext:") {
+            if let Some(items) = geo_rules
+                .get(entry)
+                .or_else(|| rule_categories.get(entry))
+            {
+                out.domains
+                    .extend(items.iter().map(|d| d.to_ascii_lowercase()));
+            }
+        } else if let Some(d) = entry
+            .strip_prefix("domain:")
+            .or_else(|| entry.strip_prefix("full:"))
+        {
+            out.domains.push(d.to_ascii_lowercase());
+        } else if let Some(r) = entry.strip_prefix("regexp:") {
+            out.regexes.push(r.to_owned());
+        } else if let Some(k) = entry.strip_prefix("keyword:") {
+            out.keywords.push(k.to_ascii_lowercase());
+        } else if !entry.is_empty() {
+            out.domains.push(entry.to_ascii_lowercase());
+        }
+    }
+    out.domains.sort_unstable();
+    out.domains.dedup();
+    out.regexes.sort_unstable();
+    out.regexes.dedup();
+    out.keywords.sort_unstable();
+    out.keywords.dedup();
+    out
+}
+
+fn push_allow_rules(entries: &mut Vec<Value>, expanded: &ExpandedRules, resource_types: Option<&Value>) {
+    for pattern in &expanded.regexes {
+        let mut cond = json!({"regexFilter": pattern});
+        if let Some(types) = resource_types {
+            cond["resourceTypes"] = types.clone();
+        }
+        entries.push(json!({
+            "id": entries.len() + 1,
+            "priority": 2,
+            "action": {"type": "allow"},
+            "condition": cond
+        }));
+    }
+    for kw in &expanded.keywords {
+        let mut cond = json!({"urlFilter": kw});
+        if let Some(types) = resource_types {
+            cond["resourceTypes"] = types.clone();
+        }
+        entries.push(json!({
+            "id": entries.len() + 1,
+            "priority": 2,
+            "action": {"type": "allow"},
+            "condition": cond
+        }));
+    }
+}
 
 pub fn link_keys(privacy: &Privacy) -> Vec<String> {
     let categories = &privacy.rule_categories;
@@ -45,13 +117,74 @@ pub fn content_rules(root: &Path, settings: &ProfileSettings) -> Result<Option<P
     else {
         return Ok(None);
     };
-    let entry = json!({
-        "id": 1,
-        "priority": 1,
-        "action": {"type": "block"},
-        "condition": {"regexFilter": "^https?://", "resourceTypes": blocked}
-    });
-    Ok(Some(rules(root, "Content", vec![entry])?))
+    let empty_map = BTreeMap::new();
+    let geo_rules = settings
+        .privacy
+        .as_ref()
+        .map_or(&empty_map, |p| &p.geo_rules);
+    let rule_categories = settings
+        .privacy
+        .as_ref()
+        .map_or(&empty_map, |p| &p.rule_categories);
+    let types_json = json!(blocked);
+    let inc = expand_rules(&settings.blocked_resource_domains, geo_rules, rule_categories);
+    let exc = expand_rules(&settings.blocked_resource_exceptions, geo_rules, rule_categories);
+    let mut entries = Vec::new();
+    if settings.blocked_resource_domains.is_empty() {
+        let mut condition = json!({"regexFilter": "^https?://", "resourceTypes": blocked});
+        exceptions(&mut condition, &exc.domains);
+        entries.push(json!({
+            "id": entries.len() + 1,
+            "priority": 1,
+            "action": {"type": "block"},
+            "condition": condition
+        }));
+    } else {
+        if !inc.domains.is_empty() {
+            let mut condition = json!({
+                "initiatorDomains": inc.domains,
+                "resourceTypes": blocked
+            });
+            exceptions(&mut condition, &exc.domains);
+            entries.push(json!({
+                "id": entries.len() + 1,
+                "priority": 1,
+                "action": {"type": "block"},
+                "condition": condition
+            }));
+        }
+        for pattern in &inc.regexes {
+            let mut condition = json!({
+                "regexFilter": pattern,
+                "resourceTypes": blocked
+            });
+            exceptions(&mut condition, &exc.domains);
+            entries.push(json!({
+                "id": entries.len() + 1,
+                "priority": 1,
+                "action": {"type": "block"},
+                "condition": condition
+            }));
+        }
+        for kw in &inc.keywords {
+            let mut condition = json!({
+                "urlFilter": kw,
+                "resourceTypes": blocked
+            });
+            exceptions(&mut condition, &exc.domains);
+            entries.push(json!({
+                "id": entries.len() + 1,
+                "priority": 1,
+                "action": {"type": "block"},
+                "condition": condition
+            }));
+        }
+    }
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    push_allow_rules(&mut entries, &exc, Some(&types_json));
+    Ok(Some(rules(root, "Content", entries)?))
 }
 
 pub fn emulation_script(emulation: &Emulation) -> String {
@@ -102,20 +235,26 @@ pub fn create_extensions(
     }
 
     if privacy.referer != Referer::Default && !privacy.strict_referrer() {
+        let ref_exc = expand_rules(
+            &privacy.referer_exceptions,
+            &privacy.geo_rules,
+            &privacy.rule_categories,
+        );
         let mut condition = json!({"regexFilter": "^https?://"});
         if privacy.referer == Referer::ThirdParty {
             condition["domainType"] = json!("thirdParty");
         }
-        exceptions(&mut condition, &privacy.referer_exceptions);
+        exceptions(&mut condition, &ref_exc.domains);
         let mut entries = vec![json!({
             "id": 1,
             "priority": 1,
             "condition": condition,
             "action": {"type": "modifyHeaders", "requestHeaders": [{"header": "referer", "operation": "remove"}]}
         })];
+        push_allow_rules(&mut entries, &ref_exc, None);
         if privacy.referer_exceptions.is_empty() {
             entries.push(json!({
-                "id": 2,
+                "id": entries.len() + 1,
                 "priority": 1,
                 "condition": {"regexFilter": "^https?://", "resourceTypes": ["main_frame", "sub_frame"]},
                 "action": {"type": "modifyHeaders", "responseHeaders": [{"header": "referrer-policy", "operation": "set", "value": "same-origin"}]}
@@ -128,6 +267,7 @@ pub fn create_extensions(
         || privacy.clean_click_ids
         || categories.keys().any(|key| key.starts_with("url:"))
     {
+        let utm_exc = expand_rules(&privacy.utm_exceptions, &privacy.geo_rules, categories);
         let keys = link_keys(privacy);
         let mut entries = Vec::new();
         for key in &keys {
@@ -137,7 +277,7 @@ pub fn create_extensions(
                 "requestMethods": ["get"],
                 "resourceTypes": ["main_frame"]
             });
-            exceptions(&mut condition, &privacy.utm_exceptions);
+            exceptions(&mut condition, &utm_exc.domains);
             entries.push(json!({
                 "id": entries.len() + 1,
                 "priority": 1,
@@ -145,6 +285,8 @@ pub fn create_extensions(
                 "action": {"type": "redirect", "redirect": {"transform": {"queryTransform": {"removeParams": keys}}}}
             }));
         }
+        let main_frame = json!(["main_frame"]);
+        push_allow_rules(&mut entries, &utm_exc, Some(&main_frame));
         for key in PROTECTED_KEYS {
             entries.push(json!({
                 "id": entries.len() + 1,
@@ -162,7 +304,7 @@ pub fn create_extensions(
         let options = json!({
             "keys": keys,
             "protected": PROTECTED_KEYS,
-            "exceptions": privacy.utm_exceptions.iter().map(|value| value.to_ascii_lowercase()).collect::<Vec<_>>()
+            "exceptions": utm_exc.domains
         });
         fs::write(
             path.join("clean-links.js"),
@@ -183,10 +325,12 @@ pub fn create_extensions(
         extensions.push(path);
     }
     if privacy.block_trackers {
+        let tracker_inc = expand_rules(&privacy.tracker_domains, &privacy.geo_rules, categories);
+        let tracker_exc = expand_rules(&privacy.tracker_exceptions, &privacy.geo_rules, categories);
         let mut domains: Vec<_> = TRACKERS
             .iter()
             .map(|name| (*name).to_string())
-            .chain(privacy.tracker_domains.iter().cloned())
+            .chain(tracker_inc.domains.iter().cloned())
             .collect();
         domains.extend(
             categories
@@ -196,22 +340,50 @@ pub fn create_extensions(
         );
         domains.sort_unstable();
         domains.dedup();
+        let resource_types = json!(["script", "image", "xmlhttprequest", "ping", "sub_frame"]);
+        let mut entries = Vec::new();
         let mut condition = json!({
             "requestDomains": domains,
             "domainType": "thirdParty",
-            "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame"]
+            "resourceTypes": resource_types
         });
-        exceptions(&mut condition, &privacy.tracker_exceptions);
-        extensions.push(rules(
-            root,
-            "Trackers",
-            vec![json!({
-                "id": 1,
+        exceptions(&mut condition, &tracker_exc.domains);
+        entries.push(json!({
+            "id": entries.len() + 1,
+            "priority": 1,
+            "condition": condition,
+            "action": {"type": "block"}
+        }));
+        for pattern in &tracker_inc.regexes {
+            let mut cond = json!({
+                "regexFilter": pattern,
+                "domainType": "thirdParty",
+                "resourceTypes": resource_types
+            });
+            exceptions(&mut cond, &tracker_exc.domains);
+            entries.push(json!({
+                "id": entries.len() + 1,
                 "priority": 1,
-                "condition": condition,
+                "condition": cond,
                 "action": {"type": "block"}
-            })],
-        )?);
+            }));
+        }
+        for kw in &tracker_inc.keywords {
+            let mut cond = json!({
+                "urlFilter": kw,
+                "domainType": "thirdParty",
+                "resourceTypes": resource_types
+            });
+            exceptions(&mut cond, &tracker_exc.domains);
+            entries.push(json!({
+                "id": entries.len() + 1,
+                "priority": 1,
+                "condition": cond,
+                "action": {"type": "block"}
+            }));
+        }
+        push_allow_rules(&mut entries, &tracker_exc, Some(&resource_types));
+        extensions.push(rules(root, "Trackers", entries)?);
     }
     Ok(extensions)
 }

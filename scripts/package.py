@@ -141,7 +141,10 @@ def stage(platform, executable, output, local_archive=None, engine=None):
         temp = Path(scratch) / BUNDLE
         temp.mkdir()
         if engine is None:
-            prepare_engine(platform, temp / "chromium", local_archive)
+            if platform == "macos-aarch64":
+                (temp / "chromium").mkdir()
+            else:
+                prepare_engine(platform, temp / "chromium", local_archive)
         else:
             if platform != "windows-x86_64" or os.name != "nt":
                 raise ValueError("Local engine staging requires Windows")
@@ -157,7 +160,7 @@ def stage(platform, executable, output, local_archive=None, engine=None):
             if actual != json.loads(CONFIG.read_text(encoding="utf-8"))["version"]:
                 raise ValueError("Local Chromium version mismatch")
         shutil.copy2(executable, temp / application)
-        if platform.startswith("linux-"):
+        if platform.startswith(("linux-", "macos-")):
             doc = temp / "share" / "doc" / "hutr"
             doc.mkdir(parents=True)
             shutil.copyfile(ROOT / "packaging/components.txt", doc / "components.txt")
@@ -317,7 +320,7 @@ def smoke_installer(platform, source, output):
 
 def main():
     action, platform, source, *args = sys.argv[1:]
-    if platform not in {"windows-x86_64", "linux-x86_64", "linux-aarch64"}:
+    if platform not in {"windows-x86_64", "linux-x86_64", "linux-aarch64", "macos-aarch64"}:
         raise ValueError(f"Unsupported release platform: {platform}")
     if action == "engine":
         executable = Path(source).resolve(strict=True)

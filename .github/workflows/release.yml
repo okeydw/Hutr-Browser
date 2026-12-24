@@ -76,6 +76,10 @@ jobs:
                 arch=aarch64
                 deb=arm64
                 ;;
+              macos-aarch64)
+                files+=("Hutr-Full-${version}-macos-arm64.dmg" "Hutr-Full-${version}-macos-arm64.tar.gz")
+                continue
+                ;;
               *) exit 1 ;;
             esac
             files+=("Hutr-Full-$version-$arch.run" "Hutr-Full-$version-$arch.AppImage" "hutr-browser-$version-1.$arch.rpm" "hutr-browser_${version}_$deb.deb")

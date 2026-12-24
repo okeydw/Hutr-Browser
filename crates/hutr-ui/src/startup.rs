@@ -55,7 +55,8 @@ pub(super) fn pages(
     no_pages: bool,
     base: &Value,
     isolated: bool,
-) {
+) -> bool {
+    let mut open_picker = false;
     if no_pages {
         ui.colored_label(
             p.muted,
@@ -65,7 +66,7 @@ pub(super) fn pages(
                 "При ручном запуске откроется страница из общих настроек."
             },
         );
-        return;
+        return false;
     }
     let list = base["startUrls"].as_array().filter(|urls| !urls.is_empty());
     let inherited = list.filter(|_| pages.trim().is_empty());
@@ -86,8 +87,14 @@ pub(super) fn pages(
                     .font(theme::medium(ui, 13.))
                     .color(p.muted.lerp_to_gamma(p.text, 0.42)),
             );
-            if let Some(urls) = inherited {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if icons::button(ui, p, icons::Icon::Database)
+                    .on_hover_text("Выбрать домены из GeoSite")
+                    .clicked()
+                {
+                    open_picker = true;
+                }
+                if let Some(urls) = inherited {
                     if ui
                         .neon_link(
                             RichText::new("Изменить список из пресета")
@@ -103,8 +110,8 @@ pub(super) fn pages(
                             .collect::<Vec<_>>()
                             .join("\n");
                     }
-                });
-            }
+                }
+            });
         },
     );
     ui.add_space(6. - ui.spacing().item_spacing.y);
@@ -115,4 +122,5 @@ pub(super) fn pages(
             .desired_width(f32::INFINITY)
             .hint_text(theme::hint(p, hint)),
     ));
+    open_picker
 }

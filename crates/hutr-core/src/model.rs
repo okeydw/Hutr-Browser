@@ -129,6 +129,10 @@ pub struct ProfileSettings {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub system_window_size: bool,
     pub blocked_resources: Option<std::collections::BTreeSet<ResourceKind>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked_resource_domains: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked_resource_exceptions: Vec<String>,
     pub search_engine: Option<SearchEngine>,
 }
 
@@ -218,6 +222,16 @@ impl ProfileSettings {
                 .blocked_resources
                 .clone()
                 .or(fallback.blocked_resources),
+            blocked_resource_domains: if !input.blocked_resource_domains.is_empty() {
+                input.blocked_resource_domains.clone()
+            } else {
+                fallback.blocked_resource_domains
+            },
+            blocked_resource_exceptions: if !input.blocked_resource_exceptions.is_empty() {
+                input.blocked_resource_exceptions.clone()
+            } else {
+                fallback.blocked_resource_exceptions
+            },
             search_engine: input.search_engine.clone().or(fallback.search_engine),
         }
     }
@@ -258,6 +272,21 @@ impl ProfileSettings {
             !(self.isolated_gpu || self.isolated_nested) || self.isolated_chromium,
             "Для GPU и Weston выберите окно Chromium"
         );
+        ensure!(
+            self.blocked_resource_domains.len() <= 1000
+                && self.blocked_resource_exceptions.len() <= 1000,
+            "Слишком много правил доменов для ресурсов"
+        );
+        for domain in self
+            .blocked_resource_domains
+            .iter()
+            .chain(&self.blocked_resource_exceptions)
+        {
+            ensure!(
+                is_valid_domain_rule(domain),
+                "Ожидается домен или правило (geosite:, ext:, regexp:, domain:, full:, keyword:)"
+            );
+        }
         if let Some(policy) = &self.privacy {
             policy.validate()?;
         }
@@ -707,6 +736,81 @@ pub struct Privacy {
     pub referer_exceptions: Vec<String>,
     pub utm_exceptions: Vec<String>,
     pub tracker_exceptions: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub geo_rules: BTreeMap<String, Vec<String>>,
+}
+
+pub fn is_valid_plain_domain(domain: &str) -> bool {
+    !domain.is_empty()
+        && domain.len() <= 253
+        && domain
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+}
+
+pub fn is_valid_domain_rule(entry: &str) -> bool {
+    if let Some(rest) = entry.strip_prefix("geosite:") {
+        return !rest.is_empty()
+            && rest.len() <= 100
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.@!".contains(&b));
+    }
+    if let Some(rest) = entry.strip_prefix("ext:") {
+        let Some((file, cat)) = rest.split_once(':') else {
+            return false;
+        };
+        return !file.is_empty()
+            && file.len() <= 128
+            && file.to_ascii_lowercase().ends_with(".dat")
+            && !file.contains(['/', '\\'])
+            && !file.contains("..")
+            && file
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+            && !cat.is_empty()
+            && cat.len() <= 100
+            && cat
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.@!".contains(&b));
+    }
+    if let Some(pattern) = entry.strip_prefix("regexp:") {
+        return !pattern.is_empty()
+            && pattern.len() <= 512
+            && !pattern.chars().any(char::is_control);
+    }
+    if let Some(rest) = entry
+        .strip_prefix("domain:")
+        .or_else(|| entry.strip_prefix("full:"))
+    {
+        return is_valid_plain_domain(rest);
+    }
+    if let Some(rest) = entry.strip_prefix("keyword:") {
+        return !rest.is_empty()
+            && rest.len() <= 253
+            && !rest.chars().any(|c| c.is_control() || c.is_whitespace());
+    }
+    is_valid_plain_domain(entry)
+}
+
+pub fn normalize_domain_rule(entry: &str) -> String {
+    let trimmed = entry.trim();
+    if let Some((prefix, rest)) = trimmed.split_once(':') {
+        let kind = prefix.to_ascii_lowercase();
+        match kind.as_str() {
+            "ext" => {
+                if let Some((file, cat)) = rest.split_once(':') {
+                    return format!("ext:{}:{}", file, cat.to_ascii_lowercase());
+                }
+            }
+            "regexp" => return format!("regexp:{rest}"),
+            "geosite" | "domain" | "full" | "keyword" => {
+                return format!("{kind}:{}", rest.to_ascii_lowercase());
+            }
+            _ => {}
+        }
+    }
+    trimmed.to_ascii_lowercase()
 }
 
 impl Privacy {
@@ -754,27 +858,43 @@ impl Privacy {
             }
         }
         ensure!(extra <= 20000, "Выберите до 20 000 доменов GeoSite");
+        let mut geo_extra = 0;
+        for (rule, values) in &self.geo_rules {
+            ensure!(
+                (rule.starts_with("geosite:") || rule.starts_with("ext:"))
+                    && is_valid_domain_rule(rule),
+                "Некорректный ключ правила GeoSite"
+            );
+            geo_extra += values.len();
+            for domain in values {
+                ensure!(
+                    is_valid_plain_domain(domain),
+                    "Ожидается домен без схемы и пути"
+                );
+            }
+        }
+        ensure!(geo_extra <= 40000, "Выберите до 40 000 доменов в правилах GeoSite");
+        for domain in self
+            .rule_categories
+            .iter()
+            .filter(|(k, _)| k.starts_with("geosite:"))
+            .flat_map(|(_, v)| v)
+        {
+            ensure!(
+                is_valid_plain_domain(domain),
+                "Ожидается домен без схемы и пути"
+            );
+        }
         for domain in self
             .tracker_domains
             .iter()
-            .chain(
-                self.rule_categories
-                    .iter()
-                    .filter(|(k, _)| k.starts_with("geosite:"))
-                    .flat_map(|(_, v)| v),
-            )
             .chain(&self.referer_exceptions)
             .chain(&self.utm_exceptions)
             .chain(&self.tracker_exceptions)
         {
             ensure!(
-                domain.len() <= 253
-                    && !domain.is_empty()
-                    && domain
-                        .split('.')
-                        .all(|part| !part.is_empty()
-                            && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')),
-                "Ожидается домен без схемы и пути"
+                is_valid_domain_rule(domain),
+                "Ожидается домен или правило (geosite:, ext:, regexp:, domain:, full:, keyword:)"
             );
         }
         for key in &self.tracking_keys {

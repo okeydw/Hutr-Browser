@@ -98,6 +98,85 @@ fn field(ui: &mut Ui, p: Palette, data: &mut Value, key: &str, label: &str, exam
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum DomainTarget {
+    Privacy(&'static str),
+    BlockedDomains,
+    BlockedExceptions,
+    GeoOrigins(&'static str),
+    StartPages,
+}
+
+pub(super) type PickerRequest = (DomainTarget, String, String, categories::DomainInsertMode);
+
+fn raw_text(data: &Value, key: &str, sep: &str) -> String {
+    if let Some(s) = data[key].as_str() {
+        s.into()
+    } else {
+        data[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(sep)
+    }
+}
+
+fn domain_field(
+    ui: &mut Ui,
+    p: Palette,
+    data: &mut Value,
+    key: &str,
+    label: &str,
+    example: &str,
+    target: DomainTarget,
+    open_picker: &mut Option<PickerRequest>,
+) {
+    controls::caption(ui, label);
+    let mut text = raw_text(data, key, ",");
+    ui.horizontal(|ui| {
+        let width = (ui.available_width() - 44.).max(120.);
+        if ui
+            .add(controls::Field::new(
+                TextEdit::singleline(&mut text)
+                    .desired_width(width)
+                    .hint_text(theme::hint(p, example)),
+            ))
+            .changed()
+        {
+            data[key] = json!(text);
+        }
+        if icons::button(ui, p, icons::Icon::Database)
+            .on_hover_text("Открыть список доменов и GeoSite (geosite:, ext:, regexp:)")
+            .clicked()
+        {
+            *open_picker = Some((
+                target,
+                label.to_owned(),
+                text,
+                categories::DomainInsertMode::RulesComma,
+            ));
+        }
+    });
+}
+
+pub(super) fn normalize_domain_list(value: &mut Value) {
+    if let Some(text) = value.as_str() {
+        let mut list = Vec::new();
+        for entry in text
+            .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+            .filter(|v| !v.is_empty())
+        {
+            let norm = hutr_core::model::normalize_domain_rule(entry);
+            if !list.contains(&norm) {
+                list.push(norm);
+            }
+        }
+        *value = json!(list);
+    }
+}
+
 pub(super) fn normalize(privacy: &mut Value) {
     for key in [
         "trackerDomains",
@@ -115,7 +194,7 @@ pub(super) fn normalize(privacy: &mut Value) {
                 let value = if key == "trackingKeys" {
                     entry.to_owned()
                 } else {
-                    entry.to_ascii_lowercase()
+                    hutr_core::model::normalize_domain_rule(entry)
                 };
                 if !list.contains(&value) {
                     list.push(value);
@@ -174,7 +253,7 @@ fn site_preferences(ui: &mut Ui, p: Palette, data: &mut Value) {
     ui.separator();
 }
 
-fn privacy(ui: &mut Ui, p: Palette, data: &mut Value) {
+fn privacy(ui: &mut Ui, p: Palette, data: &mut Value, open_picker: &mut Option<PickerRequest>) {
     site_preferences(ui, p, data);
     ui.horizontal_wrapped(|ui| {
         ui.colored_label(p.muted, "Готовые настройки");
@@ -210,22 +289,26 @@ fn privacy(ui: &mut Ui, p: Palette, data: &mut Value) {
     });
     toggle(ui, data, "blockTrackers", "Блокировать сторонние трекеры");
     if data["blockTrackers"] == true {
-        ui.colored_label(p.muted, "Домены без https:// и пути, через запятую");
-        field(
+        ui.colored_label(p.muted, "Домены или правила geosite:, ext:, regexp:, domain:, full:, keyword: через запятую");
+        domain_field(
             ui,
             p,
             data,
             "trackerDomains",
             "Дополнительно блокировать",
-            "analytics.example.org, metrics.example.org",
+            "ext:geosite_RU.dat:steam,regexp:.*\\.ru$,geosite:yandex,analytics.example.org",
+            DomainTarget::Privacy("trackerDomains"),
+            open_picker,
         );
-        field(
+        domain_field(
             ui,
             p,
             data,
             "trackerExceptions",
             "Исключения для сайтов",
-            "example.org",
+            "geosite:yandex, example.org",
+            DomainTarget::Privacy("trackerExceptions"),
+            open_picker,
         );
     }
     ui.separator();
@@ -243,13 +326,15 @@ fn privacy(ui: &mut Ui, p: Palette, data: &mut Value) {
             "Дополнительные параметры URL",
             "campaign_id, ref_id",
         );
-        field(
+        domain_field(
             ui,
             p,
             data,
             "utmExceptions",
             "Не менять ссылки для доменов",
-            "example.org",
+            "geosite:yandex, example.org",
+            DomainTarget::Privacy("utmExceptions"),
+            open_picker,
         );
     }
     ui.separator();
@@ -270,18 +355,26 @@ fn privacy(ui: &mut Ui, p: Palette, data: &mut Value) {
         data["referer"] = json!(referer);
     }
     if exceptions {
-        field(
+        domain_field(
             ui,
             p,
             data,
             "refererExceptions",
             "Исключения для Referer",
-            "example.org",
+            "geosite:yandex, example.org",
+            DomainTarget::Privacy("refererExceptions"),
+            open_picker,
         );
     }
 }
 
-pub(super) fn content(ui: &mut Ui, p: Palette, custom: &mut Value, base: &Value) {
+pub(super) fn content(
+    ui: &mut Ui,
+    p: Palette,
+    custom: &mut Value,
+    base: &Value,
+    open_picker: &mut Option<PickerRequest>,
+) {
     let key = "blockedResources";
     let inherited = custom[key].is_null();
     let mut list = if inherited { &base[key] } else { &custom[key] }
@@ -326,6 +419,26 @@ pub(super) fn content(ui: &mut Ui, p: Palette, custom: &mut Value, base: &Value)
             }
         }
     });
+    domain_field(
+        ui,
+        p,
+        custom,
+        "blockedResourceDomains",
+        "Блокировать ресурсы только на доменах (пусто — везде)",
+        "geosite:yandex,ext:geosite_RU.dat:steam,regexp:.*\\.ru$",
+        DomainTarget::BlockedDomains,
+        open_picker,
+    );
+    domain_field(
+        ui,
+        p,
+        custom,
+        "blockedResourceExceptions",
+        "Не блокировать ресурсы на доменах",
+        "example.org, geosite:yandex",
+        DomainTarget::BlockedExceptions,
+        open_picker,
+    );
     ui.colored_label(p.muted,"Фильтры HTTP и HTTPS применятся при следующем запуске. Некоторые сайты могут работать некорректно.");
     ui.separator();
 }
@@ -384,7 +497,7 @@ fn numeric_field(ui: &mut Ui, p: Palette, data: &mut Value, key: &str, label: &s
     false
 }
 
-fn emulation(ui: &mut Ui, p: Palette, data: &mut Value) {
+fn emulation(ui: &mut Ui, p: Palette, data: &mut Value, open_picker: &mut Option<PickerRequest>) {
     ui.heading("Отпечаток и окружение");
     ui.add_space(6.);
 
@@ -498,7 +611,7 @@ fn emulation(ui: &mut Ui, p: Palette, data: &mut Value) {
     ui.add_space(12.);
 
     ui.strong("Геолокация");
-    coordinates(ui, p, data);
+    coordinates(ui, p, data, open_picker);
     ui.separator();
 
     ui.strong("Аппаратные параметры");
@@ -565,7 +678,7 @@ fn emulation(ui: &mut Ui, p: Palette, data: &mut Value) {
     }
 }
 
-fn coordinates(ui: &mut Ui, p: Palette, data: &mut Value) {
+fn coordinates(ui: &mut Ui, p: Palette, data: &mut Value, open_picker: &mut Option<PickerRequest>) {
     let mut enabled = data["coordinates"].is_array();
     if controls::check(ui, &mut enabled, "Подменять координаты").changed() {
         if enabled {
@@ -589,16 +702,37 @@ fn coordinates(ui: &mut Ui, p: Palette, data: &mut Value) {
             }
         });
         ui.colored_label(p.muted, "Широта от −90 до 90, долгота от −180 до 180.");
-        geo_sites(ui, p, data, "geolocationOrigins", "Разрешить геолокацию для сайтов", "https://browserleaks.com");
+        geo_sites(ui, p, data, "geolocationOrigins", "Разрешить геолокацию для сайтов", "https://browserleaks.com", open_picker);
         ui.colored_label(p.muted, "По одному адресу на строку. Сайты из списка сразу получают заданные координаты после перезапуска профиля.");
     }
-    geo_sites(ui, p, data, "geolocationDeniedOrigins", "Запретить геолокацию для сайтов", "https://example.org");
+    geo_sites(ui, p, data, "geolocationDeniedOrigins", "Запретить геолокацию для сайтов", "https://example.org", open_picker);
 }
 
-fn geo_sites(ui: &mut Ui, p: Palette, data: &mut Value, key: &str, label: &str, hint: &str) {
-    controls::caption(ui, label);
-    let mut text = data[key].as_str().map(str::to_owned).unwrap_or_else(|| {
-        data[key].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")
+fn geo_sites(
+    ui: &mut Ui,
+    p: Palette,
+    data: &mut Value,
+    key: &'static str,
+    label: &str,
+    hint: &str,
+    open_picker: &mut Option<PickerRequest>,
+) {
+    let mut text = raw_text(data, key, "\n");
+    ui.horizontal(|ui| {
+        controls::caption(ui, label);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if icons::button(ui, p, icons::Icon::Database)
+                .on_hover_text("Выбрать сайты из GeoSite")
+                .clicked()
+            {
+                *open_picker = Some((
+                    DomainTarget::GeoOrigins(key),
+                    label.to_owned(),
+                    text.clone(),
+                    categories::DomainInsertMode::UrlsLines,
+                ));
+            }
+        });
     });
     if ui.add(controls::Field::new(TextEdit::multiline(&mut text).desired_rows(2).desired_width(f32::INFINITY)
         .hint_text(theme::hint(p, hint)))).changed() {
@@ -644,6 +778,7 @@ pub(super) fn section(
     custom: &mut Value,
     base: &Value,
     _config: &Value,
+    open_picker: &mut Option<PickerRequest>,
 ) {
     let key = match index {
         1 => "privacy",
@@ -689,9 +824,9 @@ pub(super) fn section(
         ui.separator();
     }
     match index {
-        1 => privacy(ui, p, &mut draft),
+        1 => privacy(ui, p, &mut draft, open_picker),
         2 => chromium(ui, p, &mut draft),
-        _ => emulation(ui, p, &mut draft),
+        _ => emulation(ui, p, &mut draft, open_picker),
     }
     if reset {
         custom[key] = Value::Null;
