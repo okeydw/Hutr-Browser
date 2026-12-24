@@ -46,6 +46,7 @@ pub(super) enum Icon {
     Edit,
     Remove,
     Close,
+    Database,
 }
 
 #[derive(Clone, Copy)]
@@ -303,6 +304,7 @@ pub(super) fn button(ui: &mut Ui, p: Palette, icon: Icon) -> Response {
         Icon::Edit => "Настройки",
         Icon::Remove => "Удалить",
         Icon::Close => "Закрыть",
+        Icon::Database => "Список доменов и GeoSite",
     };
     let theme = matches!(icon, Icon::Theme);
     let (r, response) =
@@ -415,6 +417,19 @@ pub(super) fn button(ui: &mut Ui, p: Palette, icon: Icon) -> Response {
         Icon::Close => {
             painter.line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], s);
             painter.line_segment([c + vec2(5.0, -5.0), c + vec2(-5.0, 5.0)], s);
+        }
+        Icon::Database => {
+            let box_rect = Rect::from_center_size(c, vec2(12.8, 13.6));
+            painter.rect_stroke(box_rect, 2.0, s, StrokeKind::Middle);
+            for y in [-2.2, 2.2] {
+                painter.line_segment(
+                    [pos2(box_rect.left(), c.y + y), pos2(box_rect.right(), c.y + y)],
+                    s,
+                );
+            }
+            for y in [-4.5, 0., 4.5] {
+                painter.circle_filled(pos2(box_rect.left() + 3.4, c.y + y), 0.9, ink);
+            }
         }
     }
     response

@@ -99,6 +99,8 @@ pub(super) struct Editor {
     tab: usize,
     custom: Value,
     catalog: Option<categories::Picker>,
+    domain_picker: Option<(options::DomainTarget, categories::DomainPicker)>,
+    geo_db: Option<Arc<geosite::Loaded>>,
     details: library::Draft,
     copied: Option<f64>,
     copy: Option<profile_copy::Draft>,
@@ -158,8 +160,17 @@ impl Editor {
             reset_overrides: false,
             focus: true,
             tab: 0,
-            custom: json!({"blockedResources":options["blockedResources"],"privacy":options["privacy"],"emulation":options["emulation"],"proxy":options["proxy"]}),
+            custom: json!({
+                "blockedResources": options["blockedResources"],
+                "blockedResourceDomains": options["blockedResourceDomains"],
+                "blockedResourceExceptions": options["blockedResourceExceptions"],
+                "privacy": options["privacy"],
+                "emulation": options["emulation"],
+                "proxy": options["proxy"]
+            }),
             catalog: None,
+            domain_picker: None,
+            geo_db: None,
             copied: None,
             copy: None,
             transfer: transfer::Panel::default(),
@@ -265,12 +276,64 @@ impl Editor {
                 options[key] = self.custom[key].clone();
             }
         }
+        for key in ["blockedResourceDomains", "blockedResourceExceptions"] {
+            let val = &self.custom[key];
+            if val.is_null() {
+                if let Some(fields) = options.as_object_mut() {
+                    fields.remove(key);
+                }
+            } else if options[key] != *val {
+                options[key] = val.clone();
+            }
+        }
         if !options["privacy"].is_null() {
             options::normalize(&mut options["privacy"]);
+        }
+        for key in ["blockedResourceDomains", "blockedResourceExceptions"] {
+            if !options[key].is_null() {
+                options::normalize_domain_list(&mut options[key]);
+            }
+        }
+        if let Some(db) = &self.geo_db {
+            let mut all_tokens = Vec::new();
+            for key in [
+                "trackerDomains",
+                "trackerExceptions",
+                "utmExceptions",
+                "refererExceptions",
+            ] {
+                if let Some(arr) = options["privacy"][key].as_array() {
+                    all_tokens.extend(arr.iter().filter_map(Value::as_str).map(str::to_owned));
+                }
+            }
+            for key in ["blockedResourceDomains", "blockedResourceExceptions"] {
+                if let Some(arr) = options[key].as_array() {
+                    all_tokens.extend(arr.iter().filter_map(Value::as_str).map(str::to_owned));
+                }
+            }
+            let resolved = categories::resolve_geo_tokens(&all_tokens, db);
+            if !resolved.is_empty() {
+                if !options["privacy"].is_object() {
+                    options["privacy"] = json!(hutr_core::model::Privacy::default());
+                }
+                let mut map = options["privacy"]["geoRules"]
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default();
+                for (k, v) in resolved {
+                    map.insert(k, json!(v));
+                }
+                options["privacy"]["geoRules"] = Value::Object(map);
+            }
         }
         if self.reset_overrides && self.parent.is_none() && !self.preset {
             for key in ["emulation", "privacy", "blockedResources"] {
                 options[key] = Value::Null;
+            }
+            for key in ["blockedResourceDomains", "blockedResourceExceptions"] {
+                if let Some(fields) = options.as_object_mut() {
+                    fields.remove(key);
+                }
             }
         }
         options["searchEngine"] = match self.search.as_str() {
@@ -315,7 +378,9 @@ impl Editor {
     }
 
     pub fn back_from_copy(&mut self) -> bool {
-        self.catalog.take().is_some() || self.copy.take().is_some()
+        self.domain_picker.take().is_some()
+            || self.catalog.take().is_some()
+            || self.copy.take().is_some()
     }
 
     pub fn open_copy(&mut self, config: &Value, isolated: bool) {
@@ -367,6 +432,8 @@ impl Editor {
             self.transfer_panel(ui, p, config, saved);
             return;
         }
+        let mut open_picker: Option<options::PickerRequest> = None;
+        let mut open_start_picker = false;
         if self.tab != 0 {
             if self.reset_overrides {
                 ui.colored_label(
@@ -405,7 +472,7 @@ impl Editor {
                     ui.colored_label(p.muted, "Для смены файлов на лету выберите изолированный режим без стартовых файлов. После перезапуска откройте Hutr → Источники. В локальном Chromium доступны тестовые устройства. Сайт запросит разрешение.");
                     ui.separator();
                 }
-                options::content(ui, p, &mut self.custom, preset(self.parent));
+                options::content(ui, p, &mut self.custom, preset(self.parent), &mut open_picker);
             }
             if self.tab == 1 {
                 let base = &preset(self.parent)["privacy"];
@@ -425,7 +492,11 @@ impl Editor {
                 &mut self.custom,
                 preset(self.parent),
                 config,
+                &mut open_picker,
             );
+            if let Some((target, label, current, mode)) = open_picker {
+                self.domain_picker = Some((target, categories::DomainPicker::new(label, &current, mode)));
+            }
             return;
         }
         ui.columns(2, |cols| {
@@ -620,7 +691,19 @@ impl Editor {
         if self.isolated && !self.internet && !self.no_pages {
             ui.colored_label(p.muted, "Для стартовых страниц включите интернет или выберите «Без стартовых адресов».");
         }
-        startup::pages(ui, p, &mut self.pages, self.no_pages, base, self.isolated);
+        if startup::pages(ui, p, &mut self.pages, self.no_pages, base, self.isolated) {
+            open_start_picker = true;
+        }
+        if open_start_picker {
+            self.domain_picker = Some((
+                options::DomainTarget::StartPages,
+                categories::DomainPicker::new(
+                    "Стартовые страницы из GeoSite",
+                    &self.pages,
+                    categories::DomainInsertMode::UrlsLines,
+                ),
+            ));
+        }
         if self.parent.is_none() && !self.preset && overrides(&self.original["settings"]) {
             controls::check(
                 ui,
@@ -812,11 +895,82 @@ impl Editor {
         close: &mut bool,
         error: &mut Option<String>,
     ) {
+        self.geo_db = ui
+            .ctx()
+            .data(|d| d.get_temp::<Arc<geosite::Loaded>>(Id::new("geosite")));
         if let Some(copy) = &mut self.copy {
             let back = ui.push_id("profile-copy", |ui| copy.show(ui, p, &state["config"], intent, error)).inner;
             if back {
                 self.back_from_copy();
                 *error = None;
+            }
+            return;
+        }
+        if let Some((target, picker)) = &mut self.domain_picker {
+            if let Some(outcome) = picker.show(ui, p) {
+                if let Some((text, resolved)) = outcome {
+                    match target {
+                        options::DomainTarget::Privacy(field_key) => {
+                            if self.custom["privacy"].is_null() {
+                                let inherited = self
+                                    .parent
+                                    .map(|id| &state["config"]["presets"][id.to_string()]["privacy"])
+                                    .unwrap_or(&Value::Null);
+                                self.custom["privacy"] = if inherited.is_null() {
+                                    json!(hutr_core::model::Privacy::default())
+                                } else {
+                                    inherited.clone()
+                                };
+                            }
+                            self.custom["privacy"][*field_key] = json!(text);
+                        }
+                        options::DomainTarget::BlockedDomains => {
+                            self.custom["blockedResourceDomains"] = json!(text);
+                        }
+                        options::DomainTarget::BlockedExceptions => {
+                            self.custom["blockedResourceExceptions"] = json!(text);
+                        }
+                        options::DomainTarget::StartPages => {
+                            self.pages = text;
+                        }
+                        options::DomainTarget::GeoOrigins(field_key) => {
+                            if self.custom["emulation"].is_null() {
+                                let inherited = self
+                                    .parent
+                                    .map(|id| &state["config"]["presets"][id.to_string()]["emulation"])
+                                    .unwrap_or(&Value::Null);
+                                self.custom["emulation"] = if inherited.is_null() {
+                                    json!(hutr_core::model::Emulation::default())
+                                } else {
+                                    inherited.clone()
+                                };
+                            }
+                            self.custom["emulation"][*field_key] = json!(text);
+                        }
+                    }
+                    if !resolved.is_empty() {
+                        if self.custom["privacy"].is_null() {
+                            let inherited = self
+                                .parent
+                                .map(|id| &state["config"]["presets"][id.to_string()]["privacy"])
+                                .unwrap_or(&Value::Null);
+                            self.custom["privacy"] = if inherited.is_null() {
+                                json!(hutr_core::model::Privacy::default())
+                            } else {
+                                inherited.clone()
+                            };
+                        }
+                        let mut map = self.custom["privacy"]["geoRules"]
+                            .as_object()
+                            .cloned()
+                            .unwrap_or_default();
+                        for (k, v) in resolved {
+                            map.insert(k, json!(v));
+                        }
+                        self.custom["privacy"]["geoRules"] = Value::Object(map);
+                    }
+                }
+                self.domain_picker = None;
             }
             return;
         }

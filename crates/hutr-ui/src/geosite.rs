@@ -11,8 +11,44 @@ const SNAPSHOT: &[u8] = include_bytes!("assets/geosite.dat.gz");
 
 pub(super) struct Loaded {
     pub catalog: categories::Catalog,
+    pub externals: std::collections::BTreeMap<String, categories::Catalog>,
     pub summary: String,
     pub counts: String,
+}
+
+fn load_externals(
+    destination: &Path,
+) -> std::collections::BTreeMap<String, categories::Catalog> {
+    let mut externals = std::collections::BTreeMap::new();
+    let Some(base) = destination.parent() else {
+        return externals;
+    };
+    for dir in [base.join("geosite"), base.to_path_buf()] {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.eq_ignore_ascii_case("geosite.dat")
+                || !path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("dat"))
+                || !path.is_file()
+                || externals.contains_key(name)
+            {
+                continue;
+            }
+            if let Ok(bytes) = read_local(&path) {
+                if let Ok(catalog) = categories::decode(&bytes) {
+                    externals.insert(name.to_owned(), catalog);
+                }
+            }
+        }
+    }
+    externals
 }
 
 fn checksum(bytes: &[u8]) -> String {
@@ -36,7 +72,12 @@ fn parse_checksum(value: &[u8]) -> Result<&str> {
     Ok(hash)
 }
 
-fn parse(data: &[u8], source: &str, hash: Option<&str>) -> Result<Loaded> {
+fn parse(
+    data: &[u8],
+    source: &str,
+    hash: Option<&str>,
+    externals: std::collections::BTreeMap<String, categories::Catalog>,
+) -> Result<Loaded> {
     ensure!(data.len() <= LIMIT, "Максимальный размер GeoSite 32 МБ");
     if let Some(expected) = hash {
         ensure!(
@@ -48,14 +89,20 @@ fn parse(data: &[u8], source: &str, hash: Option<&str>) -> Result<Loaded> {
     let domains = catalog.rules.values().map(Vec::len).sum::<usize>();
     let extra = catalog.extra.values().map(Vec::len).sum::<usize>();
     let size = data.len() as f64 / 1048576.;
+    let ext_suffix = if externals.is_empty() {
+        String::new()
+    } else {
+        format!(" · доп. баз: {}", externals.len())
+    };
     let summary = format!(
-        "GeoSite · {} категорий · {size:.2} МБ · {source}",
+        "GeoSite · {} категорий · {size:.2} МБ · {source}{ext_suffix}",
         catalog.rules.len()
     );
     let counts =
         format!("Для блокировки · {domains} доменных правил     Только просмотр · {extra}");
     Ok(Loaded {
         catalog,
+        externals,
         summary,
         counts,
     })
@@ -68,10 +115,17 @@ fn bounded(reader: impl Read) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+#[cfg(test)]
 fn bundled() -> Result<Loaded> {
+    bundled_with_externals(std::collections::BTreeMap::new())
+}
+
+fn bundled_with_externals(
+    externals: std::collections::BTreeMap<String, categories::Catalog>,
+) -> Result<Loaded> {
     let bytes = bounded(flate2::read::GzDecoder::new(SNAPSHOT))?;
     let date = format!("{}.{}.{}", &RELEASE[6..8], &RELEASE[4..6], &RELEASE[..4]);
-    parse(&bytes, &format!("встроенная от {date}"), Some(HASH))
+    parse(&bytes, &format!("встроенная от {date}"), Some(HASH), externals)
 }
 
 fn read_local(path: &Path) -> Result<Vec<u8>> {
@@ -95,6 +149,7 @@ fn local_time(time: std::time::SystemTime) -> String {
 }
 
 fn initial(destination: &Path, sidecar: Option<&Path>) -> Result<(Loaded, Option<String>)> {
+    let externals = load_externals(destination);
     let mut warning = None;
     for file in [Some(destination), sidecar]
         .into_iter()
@@ -103,17 +158,18 @@ fn initial(destination: &Path, sidecar: Option<&Path>) -> Result<(Loaded, Option
     {
         let result = read_local(file).and_then(|bytes| {
             let date = local_time(file.metadata()?.modified()?);
-            parse(&bytes, &format!("файл от {date}"), None)
+            parse(&bytes, &format!("файл от {date}"), None, externals.clone())
         });
         match result {
             Ok(data) => return Ok((data, warning)),
             Err(e) => warning = Some(format!("Не удалось открыть {}. {e}", file.display())),
         }
     }
-    Ok((bundled()?, warning))
+    Ok((bundled_with_externals(externals)?, warning))
 }
 
 fn replace(destination: &Path, bytes: &[u8], expected: Option<&str>) -> Result<Loaded> {
+    let externals = load_externals(destination);
     let source = if expected.is_some() {
         "V2Fly"
     } else {
@@ -123,6 +179,7 @@ fn replace(destination: &Path, bytes: &[u8], expected: Option<&str>) -> Result<L
         bytes,
         &format!("{source} · {}", local_time(std::time::SystemTime::now())),
         expected,
+        externals,
     )?;
     let mut tmp =
         tempfile::NamedTempFile::new_in(destination.parent().context("Нет каталога данных")?)?;
@@ -194,6 +251,7 @@ pub(super) struct Database {
     destination: PathBuf,
     error: Option<String>,
     task: &'static str,
+    viewer: Option<categories::DomainPicker>,
 }
 
 impl Database {
@@ -244,6 +302,45 @@ impl Database {
     pub fn show(&mut self, ui: &mut Ui, p: Palette, runtime: &tokio::runtime::Handle) {
         ui.horizontal_wrapped(|ui| {
             heading(ui, "Каталог правил", 18.);
+            if ui.neon_button("Просмотр доменов").clicked() {
+                self.viewer = Some(categories::DomainPicker::browser());
+            }
+            if ui
+                .add_enabled(self.pending.is_none(), GlowButton::new("Добавить доп. .dat"))
+                .on_hover_text("Импортировать дополнительный файл (например, geosite_RU.dat) для правил ext:<файл>:<категория>")
+                .clicked()
+            {
+                if let Some(source) = background::choose("Дополнительная база GeoSite\0*.dat") {
+                    let destination = self.destination.clone();
+                    let tx = self.begin("Импорт дополнительной базы");
+                    std::thread::spawn(move || {
+                        let result = (|| {
+                            let bytes = read_local(&source)?;
+                            categories::decode(&bytes)?;
+                            let name = source
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .context("Некорректное имя файла")?;
+                            ensure!(
+                                !name.eq_ignore_ascii_case("geosite.dat"),
+                                "Для основной базы используйте кнопку «Импортировать»"
+                            );
+                            let dir = destination
+                                .parent()
+                                .context("Нет каталога данных")?
+                                .join("geosite");
+                            std::fs::create_dir_all(&dir)?;
+                            let target = dir.join(name);
+                            let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+                            tmp.write_all(&bytes)?;
+                            tmp.as_file().sync_all()?;
+                            tmp.persist(&target)?;
+                            initial(&destination, None)
+                        })();
+                        let _ = tx.send(result);
+                    });
+                }
+            }
             if ui
                 .add_enabled(self.pending.is_none(), GlowButton::new("Обновить с GitHub"))
                 .clicked()
@@ -265,6 +362,27 @@ impl Database {
         {
             ui.colored_label(p.accent, &data.summary);
             ui.label(&data.counts);
+            if !data.externals.is_empty() {
+                let names: Vec<_> = data.externals.keys().cloned().collect();
+                ui.colored_label(
+                    p.muted,
+                    format!("Дополнительные базы (ext:): {}", names.join(", ")),
+                );
+            }
+        }
+        if let Some(viewer) = &mut self.viewer {
+            let mut close = false;
+            let response = Modal::new(Id::new("geosite-viewer"))
+                .frame(p.dialog_frame().inner_margin(20))
+                .show(ui.ctx(), |ui| {
+                    ui.set_width((ui.ctx().screen_rect().width() - 88.).min(980.));
+                    if viewer.show(ui, p).is_some() {
+                        close = true;
+                    }
+                });
+            if close || response.should_close() {
+                self.viewer = None;
+            }
         }
         ui.colored_label(p.muted,"База V2Fly уже в комплекте. Обновление заменит локальную копию каталога после проверки SHA-256. Сохранённые профили не изменятся.");
         ui.horizontal(|ui| {

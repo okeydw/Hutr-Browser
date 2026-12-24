@@ -67,7 +67,7 @@ jobs:
         run: |
           version=$(tr -d '\r\n' < packaging/release-version.txt)
           [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          python -c 'import sys,tomllib; assert all(tomllib.load(open(p,"rb"))["package"]["version"]==sys.argv[1] for p in ["Cargo.toml","crates/hutr-sdk/Cargo.toml"])' "${version#v}"
+          python -c 'import sys,tomllib; root=tomllib.load(open("Cargo.toml","rb")); sdk=tomllib.load(open("crates/hutr-sdk/Cargo.toml","rb")); v=sys.argv[1]; assert root["workspace"]["package"]["version"]==v; assert sdk["package"]["version"] in (v, {"workspace": True})' "${version#v}"
           echo "VERSION=${version#v}" >> "$GITHUB_ENV"
       - name: Linux dependencies
         if: runner.os == 'Linux'
@@ -87,11 +87,19 @@ jobs:
             rustup override set stable
           fi
           cargo build --locked --release --bin hutr-browser
-          if [[ "$PLATFORM" == "macos-aarch64" ]]; then
-            ./scripts/install-macos-runtime.sh
-          fi
       - name: Verify and stage Chromium
+        if: runner.os != 'macOS'
         run: python scripts/package.py stage "$PLATFORM" "target/release/$EXE" package
+      - name: macOS package
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist
+          bash scripts/package_macos.sh
+          cp LICENSE "dist/Hutr.app/Contents/Resources/LICENSE"
+          cp packaging/components.txt "dist/Hutr.app/Contents/Resources/components.txt"
+          tar -C dist -czf "dist/Hutr-Full-${VERSION}-macos-arm64.tar.gz" Hutr.app
+          hdiutil create -volname "Hutr Browser" -srcfolder dist/Hutr.app -ov -format UDZO "dist/Hutr-Full-${VERSION}-macos-arm64.dmg"
+          rm -rf dist/Hutr.app
       - name: Windows MSI, Setup and Portable
         if: runner.os == 'Windows'
         run: |

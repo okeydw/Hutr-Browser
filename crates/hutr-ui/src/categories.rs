@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type Rules = BTreeMap<String, Vec<String>>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Catalog {
     pub rules: Rules,
     pub extra: Rules,
@@ -151,12 +151,567 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Catalog> {
     Ok(catalog)
 }
 
-fn title(key: &str) -> &str {
-    hutr_core::constants::CATEGORIES
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DomainInsertMode {
+    RulesComma,
+    UrlsLines,
+    BrowseCopy,
+}
+
+pub(super) struct DomainPicker {
+    title: String,
+    mode: DomainInsertMode,
+    items: Vec<String>,
+    source: usize,
+    query: String,
+    focus: String,
+    custom_rule: String,
+    custom_kind: usize,
+    database: Option<Arc<geosite::Loaded>>,
+    search_key: Option<(usize, String)>,
+    matches: Vec<String>,
+    copied: Option<f64>,
+    error: Option<String>,
+}
+
+pub(super) fn resolve_geo_tokens(
+    entries: &[String],
+    db: &geosite::Loaded,
+) -> BTreeMap<String, Vec<String>> {
+    let mut resolved = BTreeMap::new();
+    for entry in entries {
+        if let Some(cat) = entry.strip_prefix("geosite:") {
+            let key = format!("geosite:{}", cat.to_ascii_lowercase());
+            if let Some(domains) = db.catalog.rules.get(&key).filter(|v| !v.is_empty()) {
+                resolved.insert(entry.clone(), domains.clone());
+            }
+        } else if let Some(rest) = entry.strip_prefix("ext:") {
+            if let Some((file, cat)) = rest.split_once(':') {
+                let key = format!("geosite:{}", cat.to_ascii_lowercase());
+                if let Some(ext) = db.externals.get(file) {
+                    if let Some(domains) = ext.rules.get(&key).filter(|v| !v.is_empty()) {
+                        resolved.insert(entry.clone(), domains.clone());
+                    }
+                }
+            }
+        }
+    }
+    resolved
+}
+
+fn token_title(key: &str) -> &str {
+    if let Some(row) = hutr_core::constants::CATEGORIES
         .iter()
         .find(|row| row.0 == key)
-        .map(|row| row.1)
-        .unwrap_or_else(|| key.trim_start_matches("geosite:"))
+    {
+        return row.1;
+    }
+    if let Some(rest) = key.strip_prefix("ext:") {
+        if let Some((_, cat)) = rest.split_once(':') {
+            return cat;
+        }
+    }
+    key.trim_start_matches("geosite:")
+}
+
+impl DomainPicker {
+    pub fn new(title: impl Into<String>, current_text: &str, mode: DomainInsertMode) -> Self {
+        let mut items = Vec::new();
+        for raw in current_text.split(|c: char| match mode {
+            DomainInsertMode::UrlsLines => c == '\n' || c == '\r',
+            DomainInsertMode::RulesComma | DomainInsertMode::BrowseCopy => {
+                c == ',' || c == ';' || c == '\n' || c == '\r' || c.is_whitespace()
+            }
+        }) {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let norm = if mode == DomainInsertMode::UrlsLines {
+                trimmed.to_owned()
+            } else {
+                hutr_core::model::normalize_domain_rule(trimmed)
+            };
+            if !items.contains(&norm) {
+                items.push(norm);
+            }
+        }
+        Self {
+            title: title.into(),
+            mode,
+            items,
+            source: 0,
+            query: String::new(),
+            focus: String::new(),
+            custom_rule: String::new(),
+            custom_kind: 0,
+            database: None,
+            search_key: None,
+            matches: Vec::new(),
+            copied: None,
+            error: None,
+        }
+    }
+
+    pub fn browser() -> Self {
+        Self::new("Просмотр доменов GeoSite", "", DomainInsertMode::BrowseCopy)
+    }
+
+    fn toggle_item(&mut self, value: String) {
+        if let Some(pos) = self.items.iter().position(|x| x == &value) {
+            self.items.remove(pos);
+        } else {
+            self.items.push(value);
+        }
+    }
+
+    fn add_item(&mut self, value: String) {
+        if !value.is_empty() && !self.items.contains(&value) {
+            self.items.push(value);
+        }
+    }
+
+    pub fn format_output(&self) -> String {
+        match self.mode {
+            DomainInsertMode::UrlsLines => self.items.join("\n"),
+            DomainInsertMode::RulesComma | DomainInsertMode::BrowseCopy => self.items.join(","),
+        }
+    }
+
+    pub fn resolved_map(&self) -> BTreeMap<String, Vec<String>> {
+        if let Some(db) = &self.database {
+            resolve_geo_tokens(&self.items, db)
+        } else {
+            BTreeMap::new()
+        }
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        p: Palette,
+    ) -> Option<Option<(String, BTreeMap<String, Vec<String>>)>> {
+        let mut result = None;
+        ui.spacing_mut().item_spacing = vec2(10., 8.);
+        ui.horizontal(|ui| {
+            heading(ui, &self.title, 20.);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if icons::button(ui, p, icons::Icon::Close).clicked() {
+                    result = Some(None);
+                }
+            });
+        });
+        let current = ui
+            .ctx()
+            .data(|d| d.get_temp::<Arc<geosite::Loaded>>(Id::new("geosite")));
+        if let Some(db) = current.filter(|db| {
+            self.database
+                .as_ref()
+                .is_none_or(|old| !Arc::ptr_eq(old, db))
+        }) {
+            self.database = Some(db);
+            self.search_key = None;
+        }
+        let mut all_rules: BTreeMap<String, (Vec<String>, Vec<String>, String)> = BTreeMap::new();
+        for &(id, _, values) in hutr_core::constants::CATEGORIES {
+            if !id.starts_with("url:") {
+                all_rules.insert(
+                    id.to_owned(),
+                    (
+                        values.iter().map(|s| (*s).to_owned()).collect(),
+                        Vec::new(),
+                        String::new(),
+                    ),
+                );
+            }
+        }
+        let mut sources = vec!["Все базы".to_owned(), "geosite.dat".to_owned()];
+        let mut prefixes = vec![String::new(), "geosite:".to_owned()];
+        if let Some(db) = &self.database {
+            for (k, v) in &db.catalog.rules {
+                let extra = db.catalog.extra.get(k).cloned().unwrap_or_default();
+                let tags = db
+                    .catalog
+                    .tags
+                    .get(k)
+                    .map(|t| t.iter().cloned().collect::<Vec<_>>().join(" "))
+                    .unwrap_or_default();
+                all_rules.insert(k.clone(), (v.clone(), extra, tags));
+            }
+            for (file, ext) in &db.externals {
+                let pref = format!("ext:{file}:");
+                sources.push(file.clone());
+                prefixes.push(pref.clone());
+                for (k, v) in &ext.rules {
+                    let cat = k.trim_start_matches("geosite:");
+                    let full_key = format!("{pref}{cat}");
+                    let extra = ext.extra.get(k).cloned().unwrap_or_default();
+                    let tags = ext
+                        .tags
+                        .get(k)
+                        .map(|t| t.iter().cloned().collect::<Vec<_>>().join(" "))
+                        .unwrap_or_default();
+                    all_rules.insert(full_key, (v.clone(), extra, tags));
+                }
+            }
+        }
+        sources.push("Трекеры".to_owned());
+        prefixes.push("tracker:".to_owned());
+        if self.source >= sources.len() {
+            self.source = 0;
+            self.search_key = None;
+        }
+        ui.horizontal(|ui| {
+            controls::select("domain-picker-source")
+                .selected_text(&sources[self.source])
+                .width(178.)
+                .show_ui(ui, |ui| {
+                    for (i, label) in sources.iter().enumerate() {
+                        controls::option(ui, &mut self.source, i, label.as_str());
+                    }
+                });
+            ui.add(controls::Field::search(
+                TextEdit::singleline(&mut self.query)
+                    .desired_width((ui.available_width() - 16.).max(140.))
+                    .hint_text(theme::hint(p, "Категория, домен, regexp или @тег")),
+            ));
+        });
+        let q = self.query.trim().to_lowercase();
+        let prefix = prefixes[self.source].as_str();
+        if self
+            .search_key
+            .as_ref()
+            .is_none_or(|(src, query)| *src != self.source || *query != q)
+        {
+            self.matches = all_rules
+                .iter()
+                .filter(|(id, (items, extra, tags))| {
+                    id.starts_with(prefix)
+                        && (q.is_empty()
+                            || id.to_lowercase().contains(&q)
+                            || token_title(id).to_lowercase().contains(&q)
+                            || tags.contains(&q)
+                            || items.iter().any(|s| s.contains(&q))
+                            || extra.iter().any(|s| s.to_lowercase().contains(&q)))
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            self.search_key = Some((self.source, q));
+        }
+        if !self.matches.contains(&self.focus) {
+            self.focus = self.matches.first().cloned().unwrap_or_default();
+        }
+        let kind_labels = [
+            "Авто / домен",
+            "regexp:",
+            "domain:",
+            "full:",
+            "keyword:",
+            "geosite:",
+            "ext:",
+        ];
+        if self.mode != DomainInsertMode::UrlsLines {
+            ui.horizontal(|ui| {
+                controls::select("domain-rule-kind")
+                    .selected_text(kind_labels[self.custom_kind])
+                    .width(126.)
+                    .show_ui(ui, |ui| {
+                        for (i, label) in kind_labels.iter().enumerate() {
+                            controls::option(ui, &mut self.custom_kind, i, *label);
+                        }
+                    });
+                let hint = match self.custom_kind {
+                    1 => r".*\.ru$",
+                    2 | 3 => "score.cloud.ctfcup.io",
+                    4 => "analytics",
+                    5 => "yandex",
+                    6 => "geosite_RU.dat:steam",
+                    _ => "example.org или ext:geosite_RU.dat:steam",
+                };
+                let enter = ui
+                    .add(controls::Field::new(
+                        TextEdit::singleline(&mut self.custom_rule)
+                            .desired_width((ui.available_width() - 122.).max(140.))
+                            .hint_text(theme::hint(p, hint)),
+                    ))
+                    .lost_focus()
+                    && ui.input(|i| i.key_pressed(Key::Enter));
+                if (ui.neon_button("Добавить").clicked() || enter)
+                    && !self.custom_rule.trim().is_empty()
+                {
+                    let raw = self.custom_rule.trim();
+                    let pref = ["", "regexp:", "domain:", "full:", "keyword:", "geosite:", "ext:"]
+                        [self.custom_kind];
+                    let token = if self.custom_kind == 0 {
+                        hutr_core::model::normalize_domain_rule(raw)
+                    } else if raw.to_ascii_lowercase().starts_with(pref) {
+                        hutr_core::model::normalize_domain_rule(raw)
+                    } else {
+                        hutr_core::model::normalize_domain_rule(&format!("{pref}{raw}"))
+                    };
+                    if hutr_core::model::is_valid_domain_rule(&token) {
+                        self.add_item(token);
+                        self.custom_rule.clear();
+                        self.error = None;
+                    } else {
+                        self.error = Some(
+                            "Некорректное правило. Пример: yandex.ru, geosite:yandex, ext:geosite_RU.dat:steam, regexp:.*\\.ru$"
+                                .into(),
+                        );
+                    }
+                }
+            });
+            if let Some(err) = &self.error {
+                ui.colored_label(p.red, err);
+            }
+        }
+        let height = (ui.ctx().screen_rect().height() - 375.).clamp(160., 430.);
+        ui.columns(2, |cols| {
+            for (i, col) in cols.iter_mut().enumerate() {
+                Frame::new()
+                    .fill(p.field)
+                    .corner_radius(9)
+                    .stroke(Stroke::new(1_f32, p.line))
+                    .inner_margin(9)
+                    .show(col, |ui| {
+                        ui.set_min_height(height);
+                        ui.set_width(ui.available_width());
+                        if i == 0 {
+                            ui.colored_label(p.muted, format!("Категории · {}", self.matches.len()));
+                            let matches_snapshot = self.matches.clone();
+                            ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .id_salt(("dp-cats", self.source, &self.query))
+                                .max_height(height - 32.)
+                                .show_rows(ui, 34., matches_snapshot.len(), |ui, range| {
+                                    for id in &matches_snapshot[range] {
+                                        let (items, extra, _) = &all_rules[id];
+                                        let is_token = self.items.contains(id);
+                                        ui.push_id(id, |ui| {
+                                            ui.horizontal(|ui| {
+                                                if self.mode != DomainInsertMode::UrlsLines {
+                                                    let mut checked = is_token;
+                                                    if controls::check(ui, &mut checked, "")
+                                                        .changed()
+                                                    {
+                                                        self.toggle_item(id.clone());
+                                                    }
+                                                }
+                                                let (r, response) = ui.allocate_exact_size(
+                                                    vec2(ui.available_width() - 8., 32.),
+                                                    Sense::click(),
+                                                );
+                                                let active = self.focus == *id;
+                                                if active || response.hovered() {
+                                                    ui.painter().rect_filled(
+                                                        r,
+                                                        6,
+                                                        if active { p.soft } else { p.secondary },
+                                                    );
+                                                }
+                                                ui.painter()
+                                                    .with_clip_rect(ui.clip_rect().intersect(
+                                                        Rect::from_min_max(
+                                                            r.min,
+                                                            r.max - vec2(58., 0.),
+                                                        ),
+                                                    ))
+                                                    .text(
+                                                        r.left_center() + vec2(8., 0.),
+                                                        Align2::LEFT_CENTER,
+                                                        token_title(id),
+                                                        FontId::proportional(14.),
+                                                        if active { p.accent } else { p.text },
+                                                    );
+                                                ui.painter().text(
+                                                    r.right_center() - vec2(8., 0.),
+                                                    Align2::RIGHT_CENTER,
+                                                    (items.len() + extra.len()).to_string(),
+                                                    FontId::proportional(12.5),
+                                                    p.muted,
+                                                );
+                                                if response
+                                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                                    .on_hover_text(id.as_str())
+                                                    .clicked()
+                                                {
+                                                    self.focus = id.clone();
+                                                }
+                                            });
+                                        });
+                                    }
+                                });
+                        } else if let Some((items, extra, tags)) = all_rules.get(&self.focus) {
+                            let focus_id = self.focus.clone();
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add(
+                                    Label::new(
+                                        RichText::new(format!("{focus_id} · {}", items.len()))
+                                            .color(p.accent),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(&focus_id);
+                                if self.mode == DomainInsertMode::UrlsLines {
+                                    if !items.is_empty()
+                                        && ui.neon_link("+ Топ 10").clicked()
+                                    {
+                                        for d in items.iter().take(10) {
+                                            self.add_item(format!("https://{d}"));
+                                        }
+                                    }
+                                } else {
+                                    let chosen = self.items.contains(&focus_id);
+                                    if ui
+                                        .neon_link(if chosen {
+                                            "Убрать категорию"
+                                        } else {
+                                            "+ Как правило"
+                                        })
+                                        .clicked()
+                                    {
+                                        self.toggle_item(focus_id.clone());
+                                    }
+                                    if !items.is_empty()
+                                        && ui
+                                            .neon_link("+ Все домены")
+                                            .on_hover_text("Добавить до 500 отдельных доменов")
+                                            .clicked()
+                                    {
+                                        for d in items.iter().take(500) {
+                                            self.add_item(d.clone());
+                                        }
+                                    }
+                                }
+                            });
+                            if !tags.is_empty() {
+                                ui.add(Label::new(RichText::new(tags).color(p.muted)).truncate());
+                            }
+                            let top_pad = if tags.is_empty() { 34. } else { 54. };
+                            ScrollArea::vertical()
+                                .id_salt(("dp-items", &focus_id))
+                                .max_height(height - top_pad)
+                                .show_rows(ui, 24., items.len() + extra.len(), |ui, range| {
+                                    for idx in range {
+                                        let (raw, is_extra) = if idx < items.len() {
+                                            (items[idx].as_str(), false)
+                                        } else {
+                                            (extra[idx - items.len()].as_str(), true)
+                                        };
+                                        let candidate = if self.mode == DomainInsertMode::UrlsLines
+                                        {
+                                            if is_extra {
+                                                continue;
+                                            }
+                                            format!("https://{raw}")
+                                        } else {
+                                            hutr_core::model::normalize_domain_rule(raw)
+                                        };
+                                        let selected = self.items.contains(&candidate);
+                                        ui.horizontal(|ui| {
+                                            let label = if selected { "✓" } else { "+" };
+                                            if ui
+                                                .add(
+                                                    Button::new(
+                                                        RichText::new(label)
+                                                            .monospace()
+                                                            .color(if selected {
+                                                                p.accent
+                                                            } else {
+                                                                p.muted
+                                                            }),
+                                                    )
+                                                    .min_size(vec2(24., 20.)),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.toggle_item(candidate);
+                                            }
+                                            ui.add(
+                                                Label::new(
+                                                    RichText::new(raw)
+                                                        .color(if selected {
+                                                            p.accent
+                                                        } else if is_extra {
+                                                            p.muted
+                                                        } else {
+                                                            p.text
+                                                        })
+                                                        .monospace(),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(raw);
+                                        });
+                                    }
+                                });
+                        } else {
+                            ui.colored_label(p.muted, "Ничего не найдено");
+                        }
+                    });
+            }
+        });
+        let mut remove_idx = None;
+        ScrollArea::horizontal()
+            .id_salt("dp-selected")
+            .max_height(46.)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if self.items.is_empty() {
+                        ui.colored_label(p.muted, "Правила не выбраны");
+                    }
+                    for (idx, item) in self.items.iter().enumerate() {
+                        if ui.neon_button(format!("{item}  ×")).clicked() {
+                            remove_idx = Some(idx);
+                        }
+                    }
+                });
+            });
+        if let Some(idx) = remove_idx {
+            self.items.remove(idx);
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(format!("Выбрано · {}", self.items.len()));
+            if !self.items.is_empty() && ui.neon_link("Очистить").clicked() {
+                self.items.clear();
+            }
+            if let Some(when) = self.copied {
+                if ui.input(|i| i.time) - when < 2.0 {
+                    ui.colored_label(p.green, "Скопировано");
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if self.mode == DomainInsertMode::BrowseCopy {
+                    if ui
+                        .add_enabled_ui(!self.items.is_empty(), |ui| {
+                            action(ui, "Копировать список", p)
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(self.format_output());
+                        self.copied = Some(ui.input(|i| i.time));
+                    }
+                    if ui.neon_button("Закрыть").clicked() {
+                        result = Some(None);
+                    }
+                } else {
+                    if action(ui, "Применить", p).clicked() {
+                        result = Some(Some((self.format_output(), self.resolved_map())));
+                    }
+                    if ui.neon_button("Отмена").clicked() {
+                        result = Some(None);
+                    }
+                }
+            });
+        });
+        result
+    }
+}
+
+fn title(key: &str) -> &str {
+    token_title(key)
 }
 
 impl Picker {

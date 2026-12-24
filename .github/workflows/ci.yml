@@ -34,7 +34,14 @@ jobs:
           git show --check --format= HEAD
       - name: Install Rust
         if: ${{ hashFiles('Cargo.toml') != '' }}
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+        run: |
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component rustfmt --component clippy
+            rustup override set stable-x86_64-pc-windows-msvc
+          else
+            rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+            rustup override set stable
+          fi
       - name: Check formatting
         if: ${{ hashFiles('Cargo.toml') != '' }}
         continue-on-error: true

@@ -1,6 +1,8 @@
 use super::{
+    categories,
     controls::{self, InteractiveUi},
     file_dialog,
+    icons,
     theme::{self, heading, Palette},
     views,
 };
@@ -25,6 +27,7 @@ pub(super) struct CookiesView {
     status: Option<(bool, String)>,
     busy: bool,
     pending: Option<mpsc::Receiver<Result<Outcome, String>>>,
+    domain_picker: Option<categories::DomainPicker>,
 }
 
 enum Outcome {
@@ -51,6 +54,7 @@ impl Default for CookiesView {
             status: None,
             busy: false,
             pending: None,
+            domain_picker: None,
         }
     }
 }
@@ -337,7 +341,21 @@ impl CookiesView {
             ui.add_space(10.);
             p.card().inner_margin(14).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                heading(ui, "Cookie Robot (прогрев профиля)", 17.);
+                ui.horizontal(|ui| {
+                    heading(ui, "Cookie Robot (прогрев профиля)", 17.);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if icons::button(ui, p, icons::Icon::Database)
+                            .on_hover_text("Выбрать сайты из GeoSite")
+                            .clicked()
+                        {
+                            self.domain_picker = Some(categories::DomainPicker::new(
+                                "Сайты для Cookie Robot",
+                                &self.robot_urls,
+                                categories::DomainInsertMode::UrlsLines,
+                            ));
+                        }
+                    });
+                });
                 ui.colored_label(
                     p.muted,
                     "Открывает указанные сайты по очереди с паузой и плавной прокруткой для накопления естественных кук.",
@@ -385,5 +403,22 @@ impl CookiesView {
                 });
             });
         });
+        if let Some(picker) = &mut self.domain_picker {
+            let mut close = false;
+            let response = Modal::new(Id::new("cookie-robot-domains"))
+                .frame(p.dialog_frame().inner_margin(20))
+                .show(ui.ctx(), |ui| {
+                    ui.set_width((ui.ctx().screen_rect().width() - 88.).min(980.));
+                    if let Some(outcome) = picker.show(ui, p) {
+                        if let Some((text, _)) = outcome {
+                            self.robot_urls = text;
+                        }
+                        close = true;
+                    }
+                });
+            if close || response.should_close() {
+                self.domain_picker = None;
+            }
+        }
     }
 }
