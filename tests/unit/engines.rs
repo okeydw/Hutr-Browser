@@ -3,15 +3,23 @@ use super::*;
 fn verify_digest_and_reject_corruption() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("archive");
-    let mut meta = package()?;
-    meta.size = 3;
-    meta.sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into();
+    let meta = Package {
+        version: "1.0".into(),
+        size: 3,
+        url: String::new(),
+        sha: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+    };
     fs::write(&path, b"abc")?;
     verify(&path, &meta)?;
     fs::write(&path, b"abd")?;
     assert!(verify(&path, &meta).is_err());
     fs::write(&path, b"a")?;
     assert!(verify(&path, &meta).is_err());
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        let bundled = package()?;
+        assert!(bundled.size > 0 && !bundled.sha.is_empty());
+    }
     Ok(())
 }
 

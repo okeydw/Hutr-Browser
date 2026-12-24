@@ -119,8 +119,13 @@ jobs:
         if: success()
         run: |
           cd dist
-          sha256sum -- * > "SHA256SUMS-$PLATFORM"
-          sha256sum -c "SHA256SUMS-$PLATFORM"
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum -- * > "SHA256SUMS-$PLATFORM"
+            sha256sum -c "SHA256SUMS-$PLATFORM"
+          else
+            shasum -a 256 -- * > "SHA256SUMS-$PLATFORM"
+            shasum -a 256 -c "SHA256SUMS-$PLATFORM"
+          fi
           cat "SHA256SUMS-$PLATFORM"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

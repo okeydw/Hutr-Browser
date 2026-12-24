@@ -73,7 +73,7 @@ def save_template(rpc):
 
 
 def verify_session_pages(data, profiles):
-    source = Path(__file__).resolve().parents[2] / "web" / "session"
+    source = Path(__file__).resolve().parents[2] / "crates" / "hutr-fingerprint" / "assets" / "session"
     assets = [path for path in source.iterdir() if path.suffix in {".js", ".html", ".css", ".woff2", ".svg"}]
     assets.append(source.parent / "clean-links.js")
     for profile in profiles:

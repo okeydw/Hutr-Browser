@@ -5,6 +5,7 @@
 !/scripts/build_windows.py
 !/scripts/package.py
 !/scripts/windows_msi.py
+!/scripts/package_macos.sh
 /packaging/build-wsl-rootfs.sh
 /*.ps1
 /*.cmd
