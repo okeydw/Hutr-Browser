@@ -549,7 +549,14 @@ fn emulation(ui: &mut Ui, p: Palette, data: &mut Value, open_picker: &mut Option
             data["targetBrowser"] = json!(selected_browser);
         }
 
-        let os_options = [("", "Как в Chromium"), ("windows", "Windows"), ("macos", "macOS"), ("linux", "Linux")];
+        let os_options = [
+            ("", "Как в Chromium"),
+            ("windows", "Windows"),
+            ("macos", "macOS"),
+            ("linux", "Linux"),
+            ("android", "Android"),
+            ("ios", "iOS"),
+        ];
         let current = data["operatingSystem"].as_str().unwrap_or_default();
         let mut selected = current;
         let label = os_options.iter().find(|(value, _)| *value == current).map_or(os_options[0].1, |(_, label)| *label);
@@ -566,24 +573,36 @@ fn emulation(ui: &mut Ui, p: Palette, data: &mut Value, open_picker: &mut Option
                 "windows" => Some(BrowserOs::Windows),
                 "macos" => Some(BrowserOs::Macos),
                 "linux" => Some(BrowserOs::Linux),
+                "android" => Some(BrowserOs::Android),
+                "ios" => Some(BrowserOs::Ios),
                 _ => None,
             };
             data["operatingSystem"] = json!((!selected.is_empty()).then_some(selected));
             if let Some(os) = os {
                 let preset = get_preset(os);
+                data["targetBrowser"] = json!(preset.target_browser);
                 data["userAgent"] = json!(preset.user_agent);
                 data["gpuVendor"] = json!(preset.gpu_vendor);
                 data["gpuRenderer"] = json!(preset.gpu_renderer);
                 data["deviceName"] = json!(preset.device_name);
+                data["cpuArchitecture"] = json!(preset.cpu_architecture);
+                data["cpuCores"] = json!(preset.cpu_cores);
                 data["hardwareConcurrency"] = json!(preset.hardware_concurrency);
                 data["ramGb"] = json!(preset.ram_gb);
                 data["deviceMemory"] = Value::Null;
+                data["screen"] = json!(preset.screen);
+                data["viewport"] = json!(preset.viewport);
+                data["scale"] = json!(preset.scale);
+                data["mobile"] = json!(preset.mobile);
+                data["touch"] = json!(preset.touch);
             }
         }
         if ui.neon_button("Случайный отпечаток").clicked() {
             let os = match data["operatingSystem"].as_str() {
                 Some("macos") => BrowserOs::Macos,
                 Some("linux") => BrowserOs::Linux,
+                Some("android") => BrowserOs::Android,
+                Some("ios") => BrowserOs::Ios,
                 _ => BrowserOs::Windows,
             };
             let browser = match data["targetBrowser"].as_str() {
@@ -648,6 +667,8 @@ fn emulation(ui: &mut Ui, p: Palette, data: &mut Value, open_picker: &mut Option
 
     ui.add_space(12.);
     ui.strong("Дополнительно");
+    toggle(ui, data, "mobile", "Мобильный режим");
+    toggle(ui, data, "touch", "Сенсорный ввод (Touch)");
     toggle(ui, data, "disableWebgl", "Отключить WebGL");
     toggle(ui, data, "disableWebgpu", "Отключить WebGPU");
 
@@ -763,7 +784,7 @@ pub(super) fn normalize_emulation(data: &mut Value) -> Result<()> {
     for key in ["userAgent", "cameraFile", "microphoneFile", "cpuArchitecture", "deviceName", "gpuVendor", "gpuRenderer", "gpuDriver", "macAddress"] {
         if data[key].as_str().is_some_and(|text| text.trim().is_empty()) { data[key] = Value::Null; }
     }
-    for key in ["canvasNoise", "audioNoise", "disableWebgl", "disableWebgpu"] {
+    for key in ["canvasNoise", "audioNoise", "disableWebgl", "disableWebgpu", "mobile", "touch"] {
         if data[key].is_null() { data[key] = json!(false); }
     }
     if data["noiseSeed"].is_null() { data["noiseSeed"] = Value::Null; }

@@ -25,6 +25,10 @@ pub const SCREEN_PRESETS: &[ScreenPreset] = &[
     ScreenPreset { width: 1366, height: 768, label: "1366 × 768 (Compact)" },
     ScreenPreset { width: 2560, height: 1440, label: "2560 × 1440 (QHD)" },
     ScreenPreset { width: 1280, height: 800, label: "1280 × 800 (WXGA)" },
+    ScreenPreset { width: 393, height: 852, label: "393 × 852 (iPhone 15/16 Pro)" },
+    ScreenPreset { width: 430, height: 932, label: "430 × 932 (iPhone Pro Max)" },
+    ScreenPreset { width: 412, height: 915, label: "412 × 915 (Android Flagship)" },
+    ScreenPreset { width: 360, height: 800, label: "360 × 800 (Android Compact)" },
 ];
 
 pub const COUNTRY_GEO: &[CountryGeo] = &[

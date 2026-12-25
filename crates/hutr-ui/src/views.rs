@@ -261,6 +261,8 @@ impl Launcher {
                             ("Chrome · Windows", "chrome", "windows", false),
                             ("Safari · macOS", "safari", "macos", false),
                             ("Firefox · Linux", "firefox", "linux", false),
+                            ("Safari · iOS", "safari", "ios", false),
+                            ("Chrome · Android", "chrome", "android", false),
                             ("Одноразовый профиль", "chrome", "windows", true),
                         ] {
                             if ui.button(label).clicked() {
@@ -379,7 +381,7 @@ impl Launcher {
                             ui.spacing_mut().interact_size.y = 25.;
                             ui.spacing_mut().item_spacing.y = 7.;
                             ui.horizontal(|ui| {
-                                let color = match name(item) { "Исследования"=>p.green, _=>p.accent };
+                                let color = match name(item) { "Исследования" | "Android"=>p.green, _=>p.accent };
                                 let (r,_) = ui.allocate_exact_size(vec2(37.,37.),Sense::hover());
                                 ui.painter().rect_filled(r,10,color.gamma_multiply(0.17));
                                 nav_icon(ui,r.min+vec2(9.,9.),Page::Presets,color);

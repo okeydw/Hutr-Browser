@@ -97,6 +97,8 @@ pub(super) fn window_sizes(ui: &mut Ui, p: Palette, dimensions: &mut String, sys
         (2560, 1440, "16:9"),
         (900, 1440, "10:16"),
         (1080, 1920, "9:16"),
+        (393, 852, "iOS"),
+        (412, 915, "Android"),
     ];
     let current = startup::parse_window(dimensions).ok();
     controls::select("profile-window-templates")

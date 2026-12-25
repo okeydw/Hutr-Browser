@@ -276,6 +276,8 @@ impl Manager {
         let os = match spec.os.as_deref().map(|s| s.to_ascii_lowercase()).as_deref() {
             Some("macos" | "mac") => hutr_core::model::BrowserOs::Macos,
             Some("linux") => hutr_core::model::BrowserOs::Linux,
+            Some("android") => hutr_core::model::BrowserOs::Android,
+            Some("ios" | "iphone") => hutr_core::model::BrowserOs::Ios,
             Some("windows" | "win") => hutr_core::model::BrowserOs::Windows,
             _ if cfg!(target_os = "macos") => hutr_core::model::BrowserOs::Macos,
             _ if cfg!(target_os = "linux") => hutr_core::model::BrowserOs::Linux,
@@ -285,9 +287,12 @@ impl Manager {
             Some("edge") => hutr_core::TargetBrowser::Edge,
             Some("safari") => hutr_core::TargetBrowser::Safari,
             Some("firefox") => hutr_core::TargetBrowser::Firefox,
-            _ => hutr_core::TargetBrowser::Chrome,
+            Some(_) => hutr_core::TargetBrowser::Chrome,
+            None if os == hutr_core::model::BrowserOs::Ios => hutr_core::TargetBrowser::Safari,
+            None => hutr_core::TargetBrowser::Chrome,
         };
         let emulation = hutr_core::presets::randomize_persona(browser, os, None);
+        let window_size = os.is_mobile().then_some(emulation.screen).flatten();
         let id = Uuid::new_v4();
         let short = &id.simple().to_string()[..6];
         let name = spec
@@ -298,6 +303,7 @@ impl Manager {
             name,
             preset_id: None,
             settings: ProfileSettings {
+                window_size,
                 emulation: Some(emulation),
                 privacy: Some(hutr_core::model::Privacy {
                     block_trackers: true,

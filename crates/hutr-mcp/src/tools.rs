@@ -37,7 +37,7 @@ pub fn catalog(include_browser_actions: bool) -> Vec<Value> {
             json!({
                 "name": {"type": "string", "minLength": 1, "maxLength": 120},
                 "browser": {"type": "string", "enum": ["chrome", "edge", "safari", "firefox"]},
-                "os": {"type": "string", "enum": ["windows", "macos", "linux"]},
+                "os": {"type": "string", "enum": ["windows", "macos", "linux", "android", "ios"]},
                 "search_engine": {"type": "string", "enum": ["duckduckgo", "brave", "google", "bing", "yandex", "chromium"]},
                 "timezone": {"type": "string"},
                 "locale": {"type": "string"},
@@ -66,7 +66,7 @@ pub fn catalog(include_browser_actions: bool) -> Vec<Value> {
             json!({
                 "name": {"type": "string", "minLength": 1, "maxLength": 120},
                 "browser": {"type": "string", "enum": ["chrome", "edge", "safari", "firefox"]},
-                "os": {"type": "string", "enum": ["windows", "macos", "linux"]},
+                "os": {"type": "string", "enum": ["windows", "macos", "linux", "android", "ios"]},
                 "preset_id": {"type": "string"},
                 "folder": {"type": "string", "maxLength": 80},
                 "proxy_id": {"type": "string"},
@@ -83,7 +83,7 @@ pub fn catalog(include_browser_actions: bool) -> Vec<Value> {
             json!({
                 "name": {"type": "string", "maxLength": 120},
                 "browser": {"type": "string", "enum": ["chrome", "edge", "safari", "firefox"]},
-                "os": {"type": "string", "enum": ["windows", "macos", "linux"]},
+                "os": {"type": "string", "enum": ["windows", "macos", "linux", "android", "ios"]},
                 "folder": {"type": "string", "maxLength": 80},
                 "disposable": {"type": "boolean"}
             }),

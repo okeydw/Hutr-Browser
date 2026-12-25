@@ -97,7 +97,9 @@ pub fn visible_presets(config: &Value) -> Vec<(Uuid, &Value)> {
             "Повседневная работа" => 0,
             "Исследования" => 1,
             "Анонимный" => 2,
-            _ => 3,
+            "iOS" => 3,
+            "Android" => 4,
+            _ => 5,
         };
         (rank, name.to_lowercase(), *id)
     });
@@ -163,6 +165,18 @@ impl ProfileSettings {
         anonymous_emulation.audio_noise = true;
         anonymous_emulation.noise_seed = Some(123456789);
         anonymous_emulation.webrtc_mode = Some("proxy_only".into());
+        let mut ios_emulation =
+            crate::presets::get_persona_preset(TargetBrowser::Safari, BrowserOs::Ios, None);
+        ios_emulation.canvas_noise = true;
+        ios_emulation.audio_noise = true;
+        ios_emulation.noise_seed = Some(246813579);
+        ios_emulation.webrtc_mode = Some("proxy_only".into());
+        let mut android_emulation =
+            crate::presets::get_persona_preset(TargetBrowser::Chrome, BrowserOs::Android, None);
+        android_emulation.canvas_noise = true;
+        android_emulation.audio_noise = true;
+        android_emulation.noise_seed = Some(135792468);
+        android_emulation.webrtc_mode = Some("proxy_only".into());
         vec![
             Self {
                 name: "Повседневная работа".into(),
@@ -185,6 +199,32 @@ impl ProfileSettings {
                 search_engine: Some(SearchEngine::Duckduckgo),
                 window_size: Some([1920, 1080]),
                 emulation: Some(anonymous_emulation),
+                privacy: Some(Privacy {
+                    block_trackers: true,
+                    clean_utm: true,
+                    clean_click_ids: true,
+                    ..Privacy::default()
+                }),
+                ..Self::default()
+            },
+            Self {
+                name: "iOS".into(),
+                search_engine: Some(SearchEngine::Duckduckgo),
+                window_size: Some([430, 932]),
+                emulation: Some(ios_emulation),
+                privacy: Some(Privacy {
+                    block_trackers: true,
+                    clean_utm: true,
+                    clean_click_ids: true,
+                    ..Privacy::default()
+                }),
+                ..Self::default()
+            },
+            Self {
+                name: "Android".into(),
+                search_engine: Some(SearchEngine::Duckduckgo),
+                window_size: Some([412, 915]),
+                emulation: Some(android_emulation),
                 privacy: Some(Privacy {
                     block_trackers: true,
                     clean_utm: true,
@@ -421,16 +461,30 @@ pub enum BrowserOs {
     Windows,
     Macos,
     Linux,
+    Android,
+    Ios,
 }
 
 impl BrowserOs {
-    pub const ALL: [Self; 3] = [Self::Windows, Self::Macos, Self::Linux];
+    pub const ALL: [Self; 5] = [
+        Self::Windows,
+        Self::Macos,
+        Self::Linux,
+        Self::Android,
+        Self::Ios,
+    ];
+
+    pub fn is_mobile(self) -> bool {
+        matches!(self, Self::Android | Self::Ios)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Windows => "Windows",
             Self::Macos => "macOS",
             Self::Linux => "Linux",
+            Self::Android => "Android",
+            Self::Ios => "iOS",
         }
     }
 
@@ -439,6 +493,8 @@ impl BrowserOs {
             Self::Windows => "Win32",
             Self::Macos => "MacIntel",
             Self::Linux => "Linux x86_64",
+            Self::Android => "Linux armv8l",
+            Self::Ios => "iPhone",
         }
     }
 
@@ -468,13 +524,15 @@ impl BrowserOs {
             Self::Windows => ("Windows", "15.0.0"),
             Self::Macos => ("macOS", "14.7.0"),
             Self::Linux => ("Linux", "6.8.0"),
+            Self::Android => ("Android", "14.0.0"),
+            Self::Ios => ("iOS", "18.3.0"),
         };
         let (architecture, bitness) = match architecture {
             Some("arm64" | "aarch64") => ("arm", "64"),
             Some("arm" | "armv7l") => ("arm", "32"),
             Some("x86" | "i386" | "i686") => ("x86", "32"),
             _ => match self {
-                Self::Macos => ("arm", "64"),
+                Self::Macos | Self::Android | Self::Ios => ("arm", "64"),
                 _ => ("x86", "64"),
             },
         };
@@ -504,7 +562,7 @@ impl BrowserOs {
             "architecture": architecture,
             "bitness": bitness,
             "model": "",
-            "mobile": mobile,
+            "mobile": mobile || self.is_mobile(),
             "wow64": false,
         })
     }
@@ -582,6 +640,9 @@ impl Emulation {
             || self.locale.is_some()
             || self.language.is_some()
             || self.screen.is_some()
+            || self.viewport.is_some()
+            || self.mobile
+            || self.touch
     }
 
     pub fn media_files(&self) -> impl Iterator<Item = (&str, &str, &str)> {

@@ -97,49 +97,59 @@ pub fn generate_fingerprint_script_with_version(
         .unwrap_or_else(|| format!("{major}.0.0.0"));
 
     let user_agent = emulation.user_agent.as_deref();
+    let is_ios = os == Some(BrowserOs::Ios);
+    let is_mobile = emulation.mobile || os.is_some_and(BrowserOs::is_mobile);
+    let is_chromium_runtime = browser.is_chromium() && !is_ios;
     let app_version = user_agent.map(|ua| match browser {
         TargetBrowser::Firefox => match os.unwrap_or(BrowserOs::Windows) {
             BrowserOs::Windows => "5.0 (Windows)".to_owned(),
             BrowserOs::Macos => "5.0 (Macintosh)".to_owned(),
             BrowserOs::Linux => "5.0 (X11)".to_owned(),
+            BrowserOs::Android => "5.0 (Android 14)".to_owned(),
+            BrowserOs::Ios => "5.0 (iPhone)".to_owned(),
         },
         _ => ua.strip_prefix("Mozilla/").unwrap_or(ua).to_owned(),
     });
     let platform = os
         .map(BrowserOs::platform)
         .or(emulation.cpu_architecture.as_deref());
-    let vendor = match browser {
-        TargetBrowser::Safari => "Apple Computer, Inc.",
-        TargetBrowser::Firefox => "",
-        TargetBrowser::Chrome | TargetBrowser::Edge => "Google Inc.",
+    let vendor = if is_ios || browser == TargetBrowser::Safari {
+        "Apple Computer, Inc."
+    } else if browser == TargetBrowser::Firefox {
+        ""
+    } else {
+        "Google Inc."
     };
     let product_sub = match browser {
-        TargetBrowser::Firefox => "20100101",
+        TargetBrowser::Firefox if !is_ios => "20100101",
         _ => "20030107",
     };
     let oscpu = match (browser, os) {
         (TargetBrowser::Firefox, Some(BrowserOs::Windows)) => Some("Windows NT 10.0; Win64; x64"),
         (TargetBrowser::Firefox, Some(BrowserOs::Macos)) => Some("Intel Mac OS X 10.15"),
         (TargetBrowser::Firefox, Some(BrowserOs::Linux)) => Some("Linux x86_64"),
+        (TargetBrowser::Firefox, Some(BrowserOs::Android)) => Some("Linux aarch64"),
         _ => None,
     };
-    let remove_device_memory = !browser.is_chromium();
+    let remove_device_memory = !is_chromium_runtime;
     let device_memory = if remove_device_memory {
         None
     } else {
         emulation.browser_memory()
     };
-    let ua_data = if browser.is_chromium() {
+    let ua_data = if is_chromium_runtime {
         let target_os = os.unwrap_or(BrowserOs::Windows);
         let (plat, plat_ver) = match target_os {
             BrowserOs::Windows => ("Windows", "15.0.0"),
             BrowserOs::Macos => ("macOS", "14.7.0"),
             BrowserOs::Linux => ("Linux", "6.8.0"),
+            BrowserOs::Android => ("Android", "14.0.0"),
+            BrowserOs::Ios => ("iOS", "18.3.0"),
         };
         let arch = match emulation.cpu_architecture.as_deref() {
             Some("arm64" | "aarch64") => "arm",
             Some("x86" | "i386") => "x86",
-            _ if target_os == BrowserOs::Macos => "arm",
+            _ if matches!(target_os, BrowserOs::Macos | BrowserOs::Android | BrowserOs::Ios) => "arm",
             _ => "x86",
         };
         let brand_name = match browser {
@@ -162,7 +172,7 @@ pub fn generate_fingerprint_script_with_version(
             architecture: arch,
             bitness: "64",
             ua_full_version: full_version,
-            mobile: emulation.mobile,
+            mobile: is_mobile,
         })
     } else {
         None
@@ -172,7 +182,7 @@ pub fn generate_fingerprint_script_with_version(
         width: w,
         height: h,
         avail_width: w,
-        avail_height: h.saturating_sub(40).max(100),
+        avail_height: if is_mobile { h } else { h.saturating_sub(40).max(100) },
         color_depth: 24,
         pixel_ratio: emulation.scale.unwrap_or(1.0),
     });
@@ -190,9 +200,9 @@ pub fn generate_fingerprint_script_with_version(
         hardware_concurrency: emulation.logical_cores(),
         device_memory,
         remove_device_memory,
-        max_touch_points: if emulation.touch { 5 } else { 0 },
+        max_touch_points: if emulation.touch || is_mobile { 5 } else { 0 },
         oscpu,
-        has_window_chrome: browser.is_chromium(),
+        has_window_chrome: is_chromium_runtime,
         ua_data,
         screen,
         gpu_vendor: emulation.gpu_vendor.as_deref(),

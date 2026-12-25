@@ -47,7 +47,7 @@ impl Store {
         desk::schema(&connection)?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let version: u32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version == 0 {
+        if version < 2 {
             let raw: String =
                 tx.query_row("SELECT json FROM settings WHERE id=1", [], |row| row.get(0))?;
             let mut document: Value = serde_json::from_str(&raw)?;
@@ -55,14 +55,16 @@ impl Store {
             let fields = document
                 .as_object_mut()
                 .context("Ожидается объект конфигурации")?;
-            if let Some(search) = fields.remove("defaultSearchEngine") {
-                for (id, profile) in &config.profiles {
-                    let preset = profile.preset_id.and_then(|key| config.presets.get(&key));
-                    if profile.settings.search_engine.is_none()
-                        && preset.and_then(|p| p.search_engine.as_ref()).is_none()
-                    {
-                        fields["profiles"][id.to_string()]["settings"]["searchEngine"] =
-                            search.clone();
+            if version == 0 {
+                if let Some(search) = fields.remove("defaultSearchEngine") {
+                    for (id, profile) in &config.profiles {
+                        let preset = profile.preset_id.and_then(|key| config.presets.get(&key));
+                        if profile.settings.search_engine.is_none()
+                            && preset.and_then(|p| p.search_engine.as_ref()).is_none()
+                        {
+                            fields["profiles"][id.to_string()]["settings"]["searchEngine"] =
+                                search.clone();
+                        }
                     }
                 }
             }
@@ -72,6 +74,9 @@ impl Store {
                 .as_object_mut()
                 .context("Ожидается список пресетов")?;
             for preset in ProfileSettings::starter_presets() {
+                if version == 1 && !matches!(preset.name.as_str(), "iOS" | "Android") {
+                    continue;
+                }
                 if !config
                     .presets
                     .values()
@@ -84,7 +89,7 @@ impl Store {
                 "UPDATE settings SET json=?1 WHERE id=1",
                 [serde_json::to_string(&document)?],
             )?;
-            tx.pragma_update(None, "user_version", 1)?;
+            tx.pragma_update(None, "user_version", 2)?;
         }
         tx.commit()?;
         Ok(Self(

@@ -41,7 +41,9 @@ fn profile_search_and_starter_presets_survive_upgrade() -> Result<()> {
     drop(db);
     let store = Store::open(&path)?;
     let config = store.snapshot()?;
-    assert_eq!(config.presets.len(), 4);
+    assert_eq!(config.presets.len(), 6);
+    assert!(config.presets.values().any(|p| p.name == "iOS"));
+    assert!(config.presets.values().any(|p| p.name == "Android"));
     for (id, expected) in [
         (personal, "yandex"),
         (inherited, "brave"),
@@ -67,5 +69,35 @@ fn profile_search_and_starter_presets_survive_upgrade() -> Result<()> {
     })?;
     drop(store);
     assert_eq!(Store::open(&path)?.snapshot()?.presets.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn v1_store_upgrades_with_ios_and_android_presets_once() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("settings.db");
+    let custom = Uuid::new_v4();
+    let original = json!({
+        "presets": {
+            custom.to_string(): {"name": "Повседневная работа", "searchEngine": {"provider": "duckduckgo"}}
+        },
+        "profiles": {}
+    });
+    let db = Connection::open(&path)?;
+    db.execute_batch("CREATE TABLE settings (id INTEGER PRIMARY KEY, json TEXT NOT NULL)")?;
+    db.execute("INSERT INTO settings VALUES (1,?1)", [original.to_string()])?;
+    db.pragma_update(None, "user_version", 1)?;
+    drop(db);
+    let store = Store::open(&path)?;
+    let config = store.snapshot()?;
+    let names: std::collections::BTreeSet<_> = config.presets.values().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Android", "iOS", "Повседневная работа"].into_iter().collect());
+    store.update(|cfg| {
+        cfg.presets.retain(|id, _| *id == custom);
+        Ok(())
+    })?;
+    drop(store);
+    let reopened = Store::open(&path)?.snapshot()?;
+    assert_eq!(reopened.presets.len(), 1);
     Ok(())
 }

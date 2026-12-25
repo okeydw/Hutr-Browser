@@ -245,13 +245,17 @@ fn execute_tool(
                 let os = match args.get("os").and_then(Value::as_str).map(|s| s.to_ascii_lowercase()).as_deref() {
                     Some("macos") => hutr_core::model::BrowserOs::Macos,
                     Some("linux") => hutr_core::model::BrowserOs::Linux,
+                    Some("android") => hutr_core::model::BrowserOs::Android,
+                    Some("ios" | "iphone") => hutr_core::model::BrowserOs::Ios,
                     _ => hutr_core::model::BrowserOs::Windows,
                 };
                 let browser = match args.get("browser").and_then(Value::as_str).map(|s| s.to_ascii_lowercase()).as_deref() {
                     Some("edge") => hutr_core::TargetBrowser::Edge,
                     Some("safari") => hutr_core::TargetBrowser::Safari,
                     Some("firefox") => hutr_core::TargetBrowser::Firefox,
-                    _ => hutr_core::TargetBrowser::Chrome,
+                    Some(_) => hutr_core::TargetBrowser::Chrome,
+                    None if os == hutr_core::model::BrowserOs::Ios => hutr_core::TargetBrowser::Safari,
+                    None => hutr_core::TargetBrowser::Chrome,
                 };
                 let mut emu = hutr_core::presets::randomize_persona(browser, os, None);
                 if let Some(tz) = args.get("timezone").and_then(Value::as_str).filter(|s| !s.is_empty()) {
@@ -328,6 +332,12 @@ fn execute_tool(
             } else {
                 None
             };
+            let window_size = window_size.or_else(|| {
+                emulation
+                    .as_ref()
+                    .filter(|e| e.operating_system.is_some_and(hutr_core::model::BrowserOs::is_mobile))
+                    .and_then(|e| e.screen)
+            });
             let settings = hutr_core::model::ProfileSettings {
                 name: name.to_owned(),
                 search_engine,
@@ -369,15 +379,24 @@ fn execute_tool(
                 let os = match args.get("os").and_then(Value::as_str).map(|s| s.to_ascii_lowercase()).as_deref() {
                     Some("macos") => hutr_core::model::BrowserOs::Macos,
                     Some("linux") => hutr_core::model::BrowserOs::Linux,
+                    Some("android") => hutr_core::model::BrowserOs::Android,
+                    Some("ios" | "iphone") => hutr_core::model::BrowserOs::Ios,
                     _ => hutr_core::model::BrowserOs::Windows,
                 };
                 let browser = match args.get("browser").and_then(Value::as_str).map(|s| s.to_ascii_lowercase()).as_deref() {
                     Some("edge") => hutr_core::TargetBrowser::Edge,
                     Some("safari") => hutr_core::TargetBrowser::Safari,
                     Some("firefox") => hutr_core::TargetBrowser::Firefox,
-                    _ => hutr_core::TargetBrowser::Chrome,
+                    Some(_) => hutr_core::TargetBrowser::Chrome,
+                    None if os == hutr_core::model::BrowserOs::Ios => hutr_core::TargetBrowser::Safari,
+                    None => hutr_core::TargetBrowser::Chrome,
                 };
                 let emulation = hutr_core::presets::randomize_persona(browser, os, None);
+                if os.is_mobile() {
+                    if let Some(screen) = emulation.screen {
+                        settings.insert("windowSize".into(), json!(screen));
+                    }
+                }
                 settings.insert("emulation".into(), serde_json::to_value(emulation)?);
             }
             let mut value = json!({

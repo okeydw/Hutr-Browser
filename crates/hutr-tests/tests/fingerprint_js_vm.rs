@@ -155,3 +155,102 @@ assert.strictEqual(sb.navigator.deviceMemory, undefined, "non-Chromium must remo
         run_node(&harness);
     }
 }
+
+#[test]
+fn ios_and_android_presets_match_mobile_fingerprint_and_headers() {
+    let ios = hutr_core::presets::get_persona_preset(
+        TargetBrowser::Safari,
+        BrowserOs::Ios,
+        Some("135.0.7049.42"),
+    );
+    let ios_rules = generate_header_rules(&ios, Some("135.0.7049.42"));
+    let ios_headers = ios_rules[0]["action"]["requestHeaders"].as_array().unwrap();
+    assert!(
+        ios_headers
+            .iter()
+            .any(|h| h["header"] == "Sec-CH-UA" && h["operation"] == "remove"),
+        "iOS must strip Sec-CH-UA"
+    );
+    let ios_js = generate_fingerprint_script_with_version(&ios, Some("135.0.7049.42"));
+    let ios_escaped = serde_json::to_string(&ios_js).unwrap();
+    run_node(&format!(
+        r#"
+const vm = require("vm");
+const assert = require("assert");
+const sb = {{
+  navigator: {{ userAgent: "orig", userAgentData: {{ brands: [] }}, deviceMemory: 8 }},
+  screen: {{}},
+  Screen: function() {{}},
+  chrome: {{}}
+}};
+sb.window = sb;
+sb.self = sb;
+sb.globalThis = sb;
+vm.createContext(sb);
+vm.runInContext({ios_escaped}, sb);
+assert.strictEqual(sb.navigator.platform, "iPhone");
+assert.strictEqual(sb.navigator.vendor, "Apple Computer, Inc.");
+assert.strictEqual(sb.navigator.maxTouchPoints, 5);
+assert.strictEqual(sb.navigator.userAgentData, undefined);
+assert.strictEqual(sb.navigator.deviceMemory, undefined);
+assert.strictEqual(sb.Screen.prototype.availHeight, sb.Screen.prototype.height);
+"#
+    ));
+
+    let ios_chrome = hutr_core::presets::get_persona_preset(
+        TargetBrowser::Chrome,
+        BrowserOs::Ios,
+        Some("135.0.7049.42"),
+    );
+    let ios_chrome_rules = generate_header_rules(&ios_chrome, Some("135.0.7049.42"));
+    let ios_chrome_headers = ios_chrome_rules[0]["action"]["requestHeaders"]
+        .as_array()
+        .unwrap();
+    assert!(
+        ios_chrome_headers
+            .iter()
+            .any(|h| h["header"] == "Sec-CH-UA" && h["operation"] == "remove"),
+        "iOS Chrome uses WebKit and must strip Sec-CH-UA"
+    );
+
+    let android = hutr_core::presets::get_persona_preset(
+        TargetBrowser::Chrome,
+        BrowserOs::Android,
+        Some("135.0.7049.42"),
+    );
+    let android_rules = generate_header_rules(&android, Some("135.0.7049.42"));
+    let android_headers = android_rules[0]["action"]["requestHeaders"]
+        .as_array()
+        .unwrap();
+    assert!(android_headers
+        .iter()
+        .any(|h| h["header"] == "Sec-CH-UA-Platform" && h["value"] == "\"Android\""));
+    assert!(android_headers
+        .iter()
+        .any(|h| h["header"] == "Sec-CH-UA-Mobile" && h["value"] == "?1"));
+    let android_js = generate_fingerprint_script_with_version(&android, Some("135.0.7049.42"));
+    let android_escaped = serde_json::to_string(&android_js).unwrap();
+    run_node(&format!(
+        r#"
+const vm = require("vm");
+const assert = require("assert");
+const sb = {{
+  navigator: {{ userAgent: "orig", userAgentData: {{ brands: [] }}, deviceMemory: 4 }},
+  screen: {{}},
+  Screen: function() {{}},
+  chrome: {{}}
+}};
+sb.window = sb;
+sb.self = sb;
+sb.globalThis = sb;
+vm.createContext(sb);
+vm.runInContext({android_escaped}, sb);
+assert.strictEqual(sb.navigator.platform, "Linux armv8l");
+assert.strictEqual(sb.navigator.vendor, "Google Inc.");
+assert.strictEqual(sb.navigator.maxTouchPoints, 5);
+assert.strictEqual(sb.navigator.userAgentData.mobile, true);
+assert.strictEqual(sb.navigator.userAgentData.platform, "Android");
+assert.strictEqual(sb.Screen.prototype.availHeight, sb.Screen.prototype.height);
+"#
+    ));
+}

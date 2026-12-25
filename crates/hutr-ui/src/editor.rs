@@ -1104,6 +1104,8 @@ impl Editor {
                                         ("Safari · macOS", hutr_core::TargetBrowser::Safari, hutr_core::model::BrowserOs::Macos),
                                         ("Firefox · Linux", hutr_core::TargetBrowser::Firefox, hutr_core::model::BrowserOs::Linux),
                                         ("Edge · Windows", hutr_core::TargetBrowser::Edge, hutr_core::model::BrowserOs::Windows),
+                                        ("Safari · iOS", hutr_core::TargetBrowser::Safari, hutr_core::model::BrowserOs::Ios),
+                                        ("Chrome · Android", hutr_core::TargetBrowser::Chrome, hutr_core::model::BrowserOs::Android),
                                     ] {
                                         if ui.neon_button(label).clicked() {
                                             let mut emu = hutr_core::presets::randomize_persona(br, os, None);

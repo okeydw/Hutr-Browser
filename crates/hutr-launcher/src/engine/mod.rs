@@ -1456,9 +1456,9 @@ async fn apply_emulation(cdp: &Cdp, session: &str, settings: &Emulation) -> Vec<
             if let Some(language) = &settings.language { params["acceptLanguage"] = json!(language); }
             if let Some(os) = settings.operating_system {
                 params["platform"] = json!(os.platform());
-                if target_browser.is_chromium() {
+                if target_browser.is_chromium() && os != hutr_core::model::BrowserOs::Ios {
                     if let Some((version, major)) = version.zip(major) {
-                        params["userAgentMetadata"] = os.client_hints_for(target_browser, version, major, settings.cpu_architecture.as_deref(), settings.mobile);
+                        params["userAgentMetadata"] = os.client_hints_for(target_browser, version, major, settings.cpu_architecture.as_deref(), settings.mobile || os.is_mobile());
                     }
                 }
             }
@@ -1468,14 +1468,15 @@ async fn apply_emulation(cdp: &Cdp, session: &str, settings: &Emulation) -> Vec<
     }
     if let Some(locale) = &settings.locale { commands.push(("Emulation.setLocaleOverride", json!({"locale":locale}))); }
     if let Some(timezone) = &settings.timezone { commands.push(("Emulation.setTimezoneOverride", json!({"timezoneId":timezone}))); }
-    if let Some([width, height]) = settings.viewport {
+    let is_mobile = settings.mobile || settings.operating_system.is_some_and(hutr_core::model::BrowserOs::is_mobile);
+    if let Some([width, height]) = settings.viewport.or_else(|| is_mobile.then_some(settings.screen).flatten()) {
         let [screen_width, screen_height] = settings.screen.unwrap_or([width, height]);
         commands.push(("Emulation.setDeviceMetricsOverride", json!({
             "width":width,"height":height,"screenWidth":screen_width,"screenHeight":screen_height,
-            "deviceScaleFactor":settings.scale.unwrap_or(1.0),"mobile":settings.mobile
+            "deviceScaleFactor":settings.scale.unwrap_or(1.0),"mobile":is_mobile
         })));
     }
-    if settings.touch { commands.push(("Emulation.setTouchEmulationEnabled", json!({"enabled":true,"maxTouchPoints":5}))); }
+    if settings.touch || is_mobile { commands.push(("Emulation.setTouchEmulationEnabled", json!({"enabled":true,"maxTouchPoints":5}))); }
     if let Some([latitude, longitude]) = settings.coordinates {
         let geo = &settings.geolocation_options;
         let mut position = json!({"latitude":latitude,"longitude":longitude,"accuracy":geo.accuracy.unwrap_or(100.0)});

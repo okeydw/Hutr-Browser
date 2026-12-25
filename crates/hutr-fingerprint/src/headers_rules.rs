@@ -54,31 +54,40 @@ pub fn generate_header_rules(emulation: &Emulation, engine_version: Option<&str>
         ops.push(json!({"header": "Accept-Language", "operation": "set", "value": lang}));
     }
     ops.push(json!({"header": "X-Client-Data", "operation": "remove"}));
-    match browser {
-        TargetBrowser::Chrome | TargetBrowser::Edge => {
-            let brand = match browser {
-                TargetBrowser::Edge => "Microsoft Edge",
-                _ => "Google Chrome",
-            };
-            let sec_ch_ua = format!(
-                "\"Chromium\";v=\"{major}\", \"Not:A-Brand\";v=\"24\", \"{brand}\";v=\"{major}\""
-            );
-            let sec_ch_ua_full = format!(
-                "\"Chromium\";v=\"{full_version}\", \"Not:A-Brand\";v=\"24.0.0.0\", \"{brand}\";v=\"{full_version}\""
-            );
-            let platform = match os {
-                BrowserOs::Windows => "\"Windows\"",
-                BrowserOs::Macos => "\"macOS\"",
-                BrowserOs::Linux => "\"Linux\"",
-            };
-            ops.push(json!({"header": "Sec-CH-UA", "operation": "set", "value": sec_ch_ua}));
-            ops.push(json!({"header": "Sec-CH-UA-Mobile", "operation": "set", "value": if emulation.mobile { "?1" } else { "?0" }}));
-            ops.push(json!({"header": "Sec-CH-UA-Platform", "operation": "set", "value": platform}));
-            ops.push(json!({"header": "Sec-CH-UA-Full-Version-List", "operation": "set", "value": sec_ch_ua_full}));
+    if os == BrowserOs::Ios {
+        for header in STRIPPED_CLIENT_HINTS {
+            ops.push(json!({"header": header, "operation": "remove"}));
         }
-        TargetBrowser::Safari | TargetBrowser::Firefox => {
-            for header in STRIPPED_CLIENT_HINTS {
-                ops.push(json!({"header": header, "operation": "remove"}));
+    } else {
+        match browser {
+            TargetBrowser::Chrome | TargetBrowser::Edge => {
+                let brand = match browser {
+                    TargetBrowser::Edge => "Microsoft Edge",
+                    _ => "Google Chrome",
+                };
+                let sec_ch_ua = format!(
+                    "\"Chromium\";v=\"{major}\", \"Not:A-Brand\";v=\"24\", \"{brand}\";v=\"{major}\""
+                );
+                let sec_ch_ua_full = format!(
+                    "\"Chromium\";v=\"{full_version}\", \"Not:A-Brand\";v=\"24.0.0.0\", \"{brand}\";v=\"{full_version}\""
+                );
+                let platform = match os {
+                    BrowserOs::Windows => "\"Windows\"",
+                    BrowserOs::Macos => "\"macOS\"",
+                    BrowserOs::Linux => "\"Linux\"",
+                    BrowserOs::Android => "\"Android\"",
+                    BrowserOs::Ios => "\"iOS\"",
+                };
+                let is_mobile = emulation.mobile || os.is_mobile();
+                ops.push(json!({"header": "Sec-CH-UA", "operation": "set", "value": sec_ch_ua}));
+                ops.push(json!({"header": "Sec-CH-UA-Mobile", "operation": "set", "value": if is_mobile { "?1" } else { "?0" }}));
+                ops.push(json!({"header": "Sec-CH-UA-Platform", "operation": "set", "value": platform}));
+                ops.push(json!({"header": "Sec-CH-UA-Full-Version-List", "operation": "set", "value": sec_ch_ua_full}));
+            }
+            TargetBrowser::Safari | TargetBrowser::Firefox => {
+                for header in STRIPPED_CLIENT_HINTS {
+                    ops.push(json!({"header": header, "operation": "remove"}));
+                }
             }
         }
     }
