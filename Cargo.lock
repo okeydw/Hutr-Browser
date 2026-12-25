@@ -1763,7 +1763,7 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
 name = "hutr-core"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1786,7 +1786,7 @@ dependencies = [
 
 [[package]]
 name = "hutr-desktop"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "anyhow",
  "dirs",
@@ -1804,7 +1804,7 @@ dependencies = [
 
 [[package]]
 name = "hutr-fingerprint"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "anyhow",
  "fs2",
@@ -1822,7 +1822,7 @@ dependencies = [
 
 [[package]]
 name = "hutr-launcher"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -1866,7 +1866,7 @@ dependencies = [
 
 [[package]]
 name = "hutr-mcp"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1889,7 +1889,7 @@ dependencies = [
 
 [[package]]
 name = "hutr-proxy"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1914,7 +1914,7 @@ dependencies = [
 
 [[package]]
 name = "hutr-sdk"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "anyhow",
  "reqwest",
@@ -1927,7 +1927,7 @@ dependencies = [
 
 [[package]]
 name = "hutr-store"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1949,7 +1949,7 @@ dependencies = [
 
 [[package]]
 name = "hutr-tests"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1971,7 +1971,7 @@ dependencies = [
 
 [[package]]
 name = "hutr-ui"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "anyhow",
  "axum",
@@ -2013,7 +2013,7 @@ dependencies = [
 
 [[package]]
 name = "hutr-vault"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "anyhow",
  "axum",
