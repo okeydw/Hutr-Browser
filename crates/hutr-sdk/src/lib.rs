@@ -504,6 +504,12 @@ impl Client {
         })
     }
 
+    pub fn from_env() -> Result<Self> {
+        let origin = std::env::var("HUTR_ORIGIN").context("HUTR_ORIGIN is required")?;
+        let token = std::env::var("HUTR_TOKEN").context("HUTR_TOKEN is required")?;
+        Self::new(&origin, token)
+    }
+
     pub async fn call(&self, request: Value) -> Result<Value> {
         let response = self
             .http
@@ -896,5 +902,38 @@ impl Client {
         self.call(json!({"method":"delete_profile","id":id,"wipeDisk":wipe_disk}))
             .await?;
         Ok(())
+    }
+
+    pub async fn duplicate_profile(&self, id: Uuid) -> Result<Uuid> {
+        let response = self
+            .call(json!({"method":"duplicate_profile","id":id}))
+            .await?;
+        serde_json::from_value(response["id"].clone()).context("Missing duplicated profile ID")
+    }
+
+    pub async fn list_tabs(&self, id: Uuid) -> Result<Value> {
+        self.call(json!({"method":"list_tabs","id":id})).await
+    }
+
+    pub async fn open_tab(&self, id: Uuid, url: Option<&str>, background: bool) -> Result<Value> {
+        self.call(json!({"method":"open_tab","id":id,"url":url,"background":background}))
+            .await
+    }
+
+    pub async fn activate_tab(&self, id: Uuid, tab: &str) -> Result<Value> {
+        self.call(json!({"method":"activate_tab","id":id,"tab":tab}))
+            .await
+    }
+
+    pub async fn close_tab(&self, id: Uuid, tab: &str) -> Result<Value> {
+        self.call(json!({"method":"close_tab","id":id,"tab":tab}))
+            .await
+    }
+
+    pub async fn probe_proxy_ip(&self, id: Uuid) -> Result<ProxyProbeReport> {
+        let response = self
+            .call(json!({"method":"probe_proxy_ip","id":id}))
+            .await?;
+        serde_json::from_value(response).context("Invalid proxy probe report")
     }
 }

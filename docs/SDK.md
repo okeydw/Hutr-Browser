@@ -5,9 +5,79 @@ Hutr предоставляет отдельный headless-демон `hutr-dae
 | Задача | Интерфейс |
 | --- | --- |
 | Запустить только движок и API без окна лаунчера | `hutr-daemon --serve-only` (или Docker) |
-| Выбрать/создать профиль (в т.ч. `ios`/`android`), куки, вкладки, сценарии, CDP | Python `Hutr` (`pip install ./sdk/python`) или Rust `hutr_sdk::Client` |
+| Выбрать/создать профиль (в т.ч. `ios`/`android`), куки, вкладки, сценарии, CDP | Python `Hutr` (`pip install ./sdk/python`), Rust `hutr_sdk::Client` или любой из клиентов в [`sdk/`](../sdk/README.md) |
 | Открыть URL, работать с DOM через Selenium | Python `Hutr.driver()` (`pip install "./sdk/python[selenium]"`) |
 | Дать нейросети доступ к открытой вкладке или профилям | MCP (`hutr-daemon --mcp` или **Настройки → MCP**) |
+
+## Поддерживаемые языки
+
+Готовые клиенты без лишних внешних зависимостей находятся в [`sdk/`](../sdk/README.md):
+
+| Язык | Документация | Быстрый старт |
+| --- | --- | --- |
+| Rust | [`crates/hutr-sdk/README.md`](../crates/hutr-sdk/README.md) | `Client::from_env()` |
+| Python | [`sdk/python/README.md`](../sdk/python/README.md) | `pip install ./sdk/python` (опц. `[selenium]`) |
+| JavaScript / TS | [`sdk/js/README.md`](../sdk/js/README.md) | `npm install ./sdk/js` |
+| Go | [`sdk/go/README.md`](../sdk/go/README.md) | `go get github.com/okeydw/Hutr-Browser/sdk/go` |
+| C# / .NET | [`sdk/csharp/README.md`](../sdk/csharp/README.md) | `dotnet build sdk/csharp/Hutr.Sdk.csproj` |
+| C | [`sdk/c/README.md`](../sdk/c/README.md) | `cmake -S sdk/c -B build-c` |
+| C++ | [`sdk/cpp/README.md`](../sdk/cpp/README.md) | `cmake -S sdk/cpp -B build-cpp` |
+| Ruby | [`sdk/ruby/README.md`](../sdk/ruby/README.md) | `gem build sdk/ruby/hutr-sdk.gemspec` |
+| Bash | [`sdk/bash/README.md`](../sdk/bash/README.md) | `source sdk/bash/hutr.sh` или CLI |
+
+### Краткие примеры для остальных языков
+
+JavaScript:
+
+```js
+import { Hutr } from "hutr-sdk";
+const app = Hutr.fromEnv();
+console.log(await app.listProfiles());
+```
+
+Go:
+
+```go
+client, err := hutr.FromEnv()
+profiles, err := client.ListProfiles(ctx)
+```
+
+C#:
+
+```csharp
+using var client = HutrClient.FromEnv();
+var profiles = await client.ListProfilesAsync();
+```
+
+C:
+
+```c
+hutr_client_t *client = hutr_client_from_env();
+hutr_response_t resp;
+hutr_list_profiles(client, &resp);
+hutr_response_free(&resp);
+hutr_client_destroy(client);
+```
+
+C++:
+
+```cpp
+auto client = hutr::Client::from_env();
+std::cout << client.list_profiles() << "\n";
+```
+
+Ruby:
+
+```ruby
+app = Hutr::Client.from_env
+puts app.list_profiles
+```
+
+Bash:
+
+```bash
+./sdk/bash/hutr.sh list-profiles
+```
 
 ## Автономный демон `hutr-daemon`
 
