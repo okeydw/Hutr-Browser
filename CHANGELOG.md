@@ -1,5 +1,10 @@
 # История изменений Hutr Browser
 
+## v1.4.4
+
+- Исправлена паника Tokio (`Cannot start a runtime from within a runtime`) при вызове `move_cursor` и других RPC-инструментов через `hutr-browser --mcp` и `hutr-daemon --mcp`.
+- Режим `--mcp` теперь запускается без лишнего внешнего Tokio runtime, а `hutr-mcp` безопасно работает даже при вызове из уже активного async-контекста.
+
 ## v1.4.3
 
 - Добавлены системные пресеты `iOS` (Safari, WebKit) и `Android` (Chrome) с автоматической миграцией для существующих баз.

@@ -67,8 +67,7 @@ async fn shutdown_signal() -> Result<()> {
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
     match command.as_deref().and_then(|s| s.to_str()) {
@@ -88,6 +87,33 @@ async fn main() -> Result<()> {
             );
             return export_python_sdk(Path::new(&path));
         }
+        Some("--mcp") => {
+            ensure!(
+                args.next().is_none(),
+                "Для --mcp дополнительные аргументы не нужны"
+            );
+            let chromium = Chromium::detect()?;
+            let executable = std::env::current_exe()?;
+            let override_dir = std::env::var_os("HUTR_DATA_DIR")
+                .map(PathBuf::from)
+                .or_else(|| match &chromium {
+                    #[cfg(windows)]
+                    Chromium::Portable(_) => Some(executable.with_file_name("Data")),
+                    _ => None,
+                });
+            let data = std::path::absolute(data_directory(&executable, override_dir)?)?;
+            return hutr_mcp::serve(&data);
+        }
+        _ => (),
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(run_async(command, args))
+}
+
+async fn run_async(command: Option<std::ffi::OsString>, mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<()> {
+    match command.as_deref().and_then(|s| s.to_str()) {
         Some("--import-isolated-image") => {
             let archive = args.next().context("Укажите путь к OCI-архиву Chromium")?;
             ensure!(args.next().is_none(), "Ожидается один путь к OCI-архиву");
@@ -114,13 +140,6 @@ async fn main() -> Result<()> {
             _ => None,
         });
     let data = std::path::absolute(data_directory(&executable, override_dir)?)?;
-    if command.as_deref().and_then(|s| s.to_str()) == Some("--mcp") {
-        ensure!(
-            args.next().is_none(),
-            "Для --mcp дополнительные аргументы не нужны"
-        );
-        return hutr_mcp::serve(&data);
-    }
     let mode = Mode::parse(std::env::args().skip(1))?;
     let headless = std::env::var("HUTR_HEADLESS").as_deref() != Ok("0");
     let capacity = std::env::var("HUTR_MAX_PROFILES")

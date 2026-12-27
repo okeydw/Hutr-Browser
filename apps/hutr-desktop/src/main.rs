@@ -104,8 +104,7 @@ fn main() -> Result<()> {
     result
 }
 
-#[tokio::main]
-async fn run() -> Result<()> {
+fn run() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
     if command.as_deref() == Some(std::ffi::OsStr::new("--export-python-sdk")) {
@@ -116,6 +115,33 @@ async fn run() -> Result<()> {
         );
         return export_python_sdk(std::path::Path::new(&path));
     }
+    if command.as_deref() == Some(std::ffi::OsStr::new("--mcp")) {
+        ensure!(
+            args.next().is_none(),
+            "Для --mcp дополнительные аргументы не нужны"
+        );
+        let chromium = Chromium::detect()?;
+        let executable = std::env::current_exe()?;
+        let override_dir = std::env::var_os("HUTR_DATA_DIR")
+            .map(PathBuf::from)
+            .or_else(|| match &chromium {
+                #[cfg(windows)]
+                Chromium::Portable(_) => Some(executable.with_file_name("Data")),
+                _ => None,
+            });
+        let data = std::path::absolute(data_directory(&executable, override_dir)?)?;
+        return hutr_mcp::serve(&data);
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(run_async(command, args))
+}
+
+async fn run_async(
+    command: Option<std::ffi::OsString>,
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+) -> Result<()> {
     if command.as_deref() == Some(std::ffi::OsStr::new("--import-isolated-image")) {
         let archive = args.next().context("Укажите путь к OCI-архиву Chromium")?;
         ensure!(args.next().is_none(), "Ожидается один путь к OCI-архиву");
@@ -141,13 +167,6 @@ async fn run() -> Result<()> {
         });
     let data = data_directory(&executable, override_dir)?;
     let data = std::path::absolute(data)?;
-    if command.as_deref() == Some(std::ffi::OsStr::new("--mcp")) {
-        ensure!(
-            args.next().is_none(),
-            "Для --mcp дополнительные аргументы не нужны"
-        );
-        return hutr_mcp::serve(&data);
-    }
     let headless = std::env::var("HUTR_HEADLESS").as_deref() == Ok("1");
     let mode = Mode::parse(headless, std::env::args().skip(1))?;
     let capacity = std::env::var("HUTR_MAX_PROFILES")

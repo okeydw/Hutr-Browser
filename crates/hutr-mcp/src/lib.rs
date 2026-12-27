@@ -86,6 +86,24 @@ impl Backend {
         Ok(self.runtime.as_ref().unwrap())
     }
 
+    fn run_async<F, T>(&mut self, fut: F) -> Result<T>
+    where
+        F: std::future::Future<Output = T> + Send,
+        T: Send,
+    {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
+                return Ok(tokio::task::block_in_place(|| handle.block_on(fut)));
+            }
+            let rt = self.ensure_rt()?;
+            let handle = rt.handle().clone();
+            return std::thread::scope(|s| s.spawn(move || handle.block_on(fut)).join())
+                .map_err(|_| anyhow::anyhow!("Async MCP worker panicked"));
+        }
+        let rt = self.ensure_rt()?;
+        Ok(rt.block_on(fut))
+    }
+
     fn ensure_manager(&mut self, data: &Path) -> Result<Arc<Manager>> {
         if let Some(m) = &self.manager {
             return Ok(m.clone());
@@ -106,10 +124,9 @@ impl Backend {
     }
 
     fn forward_http(&mut self, origin: &str, token: &str, body: Value) -> Result<Option<Value>> {
-        let rt = self.ensure_rt()?;
         let url = format!("{}/api/v1", origin.trim_end_matches('/'));
         let tok = token.to_owned();
-        rt.block_on(async move {
+        self.run_async(async move {
             let client = reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(60))
                 .build()?;
@@ -132,7 +149,7 @@ impl Backend {
                 anyhow::bail!("{msg}");
             }
             Ok(Some(parsed))
-        })
+        })?
     }
 
     fn call_rpc(&mut self, data: &Path, rpc_json: Value, rpc_typed: Option<commands::Rpc>) -> Result<Value> {
@@ -144,18 +161,26 @@ impl Backend {
         }
         let rpc = rpc_typed.context("Unsupported local RPC operation")?;
         let manager = self.ensure_manager(data)?;
-        let rt = self.ensure_rt()?;
-        rt.block_on(commands::dispatch(manager, rpc))
+        self.run_async(commands::dispatch(manager, rpc))?
     }
 
     fn shutdown_owned(&mut self) {
-        if let (Some(manager), Some(rt)) = (self.manager.take(), self.runtime.take()) {
-            let owned: Vec<Uuid> = self.owned_profiles.drain().collect();
-            rt.block_on(async move {
+        let owned: Vec<Uuid> = self.owned_profiles.drain().collect();
+        if let Some(manager) = self.manager.take()
+            && !owned.is_empty()
+        {
+            let _ = self.run_async(async move {
                 for id in owned {
                     let _ = manager.stop(id).await;
                 }
             });
+        }
+        if let Some(rt) = self.runtime.take() {
+            if tokio::runtime::Handle::try_current().is_ok() {
+                rt.shutdown_background();
+            } else {
+                drop(rt);
+            }
         }
     }
 }

@@ -204,3 +204,40 @@ fn mcp_end_to_end_unique_tools_profiles_cookies_proxies() {
         .unwrap();
     assert!(share_snap["inputSchema"]["properties"]["profile_id"].is_null());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mcp_tools_do_not_panic_inside_tokio_runtime() {
+    let dir = tempdir().unwrap();
+    let mut ready = false;
+
+    call(dir.path(), &mut ready, "initialize", json!({}), 1);
+    let created = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "quick_create_profile", "arguments": {"browser": "chrome", "os": "windows"}}),
+        2,
+    );
+    assert!(created["result"]["isError"].is_null());
+    let payload: Value =
+        serde_json::from_str(created["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let profile_id = payload["id"].as_str().unwrap().to_owned();
+
+    let proxies = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "list_proxies", "arguments": {}}),
+        3,
+    );
+    assert!(proxies["result"]["isError"].is_null());
+
+    let cursor = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "move_cursor", "arguments": {"profile_id": profile_id, "x": 100, "y": 100}}),
+        4,
+    );
+    assert_eq!(cursor["result"]["isError"], true);
+}
