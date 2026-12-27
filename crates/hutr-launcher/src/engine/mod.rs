@@ -1056,6 +1056,19 @@ impl Browser {
         Ok(count)
     }
 
+    pub async fn cdp_call(&self, tab: Option<&str>, method: &str, params: Value) -> Result<Value> {
+        let trimmed = method.trim();
+        ensure!(
+            !trimmed.is_empty() && trimmed.len() <= 160 && trimmed.contains('.'),
+            "Некорректное имя команды CDP"
+        );
+        if tab == Some("browser") {
+            return self.cdp.call(None, trimmed, params).await;
+        }
+        let session = self.tab(tab).await?;
+        self.cdp.call(Some(&session), trimmed, params).await
+    }
+
     pub async fn move_cursor(&self, spec: &hutr_sdk::CursorMoveSpec) -> Result<Value> {
         let session = self.tab(spec.tab.as_deref()).await?;
         let _ = self.cdp.call(Some(&session), "Page.bringToFront", json!({})).await;

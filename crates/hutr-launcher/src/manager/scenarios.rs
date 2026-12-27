@@ -70,6 +70,12 @@ impl Manager {
         session.browser.move_cursor(&spec).await
     }
 
+    pub async fn cdp_call(&self, id: Uuid, tab: Option<&str>, method: &str, params: Value) -> Result<Value> {
+        let session = self.session(id)?;
+        let _operation = session.operation.try_lock().context("Профиль занят сценарием")?;
+        session.browser.cdp_call(tab, method, params).await
+    }
+
     async fn do_step(&self, session: &Session, tab: Option<&str>, step: &Step) -> Result<Value> {
         ensure!(!step.template, "Передайте переменные при запуске сохранённого сценария");
         step.validate()?;

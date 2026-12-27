@@ -875,6 +875,23 @@ impl Client {
             .await
     }
 
+    pub async fn cdp_call(
+        &self,
+        id: Uuid,
+        tab: Option<&str>,
+        cdp_method: &str,
+        params: Value,
+    ) -> Result<Value> {
+        self.call(json!({
+            "method": "cdp_call",
+            "id": id,
+            "tab": tab,
+            "cdpMethod": cdp_method,
+            "params": params
+        }))
+        .await
+    }
+
     pub async fn delete_profile(&self, id: Uuid, wipe_disk: bool) -> Result<()> {
         self.call(json!({"method":"delete_profile","id":id,"wipeDisk":wipe_disk}))
             .await?;

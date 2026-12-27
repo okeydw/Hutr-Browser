@@ -1,0 +1,16 @@
+services:
+  hutr-daemon:
+    build: .
+    ports:
+      - "127.0.0.1:47777:47777"
+    shm_size: "2gb"
+    volumes:
+      - ./data:/data
+    environment:
+      HUTR_BIND: "0.0.0.0"
+      HUTR_PORT: "47777"
+      HUTR_HEADLESS: "1"
+      HUTR_DATA_DIR: "/data"
+      HUTR_MAX_PROFILES: "${HUTR_MAX_PROFILES:-5}"
+      HUTR_TOKEN: "${HUTR_TOKEN:-}"
+    restart: unless-stopped

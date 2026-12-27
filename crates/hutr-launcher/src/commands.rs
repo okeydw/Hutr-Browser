@@ -275,6 +275,15 @@ pub enum Rpc {
     TileProfiles {
         ids: Vec<Uuid>,
     },
+    CdpCall {
+        id: Uuid,
+        #[serde(default)]
+        tab: Option<String>,
+        #[serde(rename = "cdpMethod", alias = "cdp_method")]
+        cdp_method: String,
+        #[serde(default)]
+        params: Value,
+    },
 }
 
 pub async fn dispatch(manager: Arc<Manager>, request: Rpc) -> Result<Value> {
@@ -492,5 +501,9 @@ pub async fn dispatch(manager: Arc<Manager>, request: Rpc) -> Result<Value> {
         Rpc::SynchronizerStatus => Ok(serde_json::to_value(manager.synchronizer_status())?),
         Rpc::SyncNavigateAll { url } => manager.sync_navigate_all(url.as_deref()).await,
         Rpc::TileProfiles { ids } => manager.tile_profiles(ids).await,
+        Rpc::CdpCall { id, tab, cdp_method, params } => {
+            let params = if params.is_null() { json!({}) } else { params };
+            manager.cdp_call(id, tab.as_deref(), &cdp_method, params).await
+        }
     }
 }

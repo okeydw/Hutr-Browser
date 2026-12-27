@@ -21,6 +21,7 @@ async fn test_client(
         authorization: format!("Bearer {token}"),
         media_dir: dir.path().join("media"),
         media_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+        loopback_only: true,
     };
     let router = Router::new().route("/api/v1", post(rpc)).with_state(state);
     let server = tokio::spawn(async move { axum::serve(listener, router).await });

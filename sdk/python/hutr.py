@@ -8,19 +8,31 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
 from time import monotonic
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from selenium import webdriver
-from selenium.common.exceptions import InvalidSessionIdException
-from selenium.webdriver.common.proxy import Proxy, ProxyType
-from selenium.webdriver.remote.client_config import ClientConfig
-from selenium.webdriver.remote.file_detector import UselessFileDetector
-from selenium.webdriver.remote.remote_connection import RemoteConnection
+try:
+    from selenium import webdriver
+    from selenium.common.exceptions import InvalidSessionIdException
+    from selenium.webdriver.common.proxy import Proxy, ProxyType
+    from selenium.webdriver.remote.client_config import ClientConfig
+    from selenium.webdriver.remote.file_detector import UselessFileDetector
+    from selenium.webdriver.remote.remote_connection import RemoteConnection
+    _HAS_SELENIUM = True
+except ModuleNotFoundError:
+    webdriver = None
+    InvalidSessionIdException = Exception
+    Proxy = None
+    ProxyType = None
+    ClientConfig = None
+    UselessFileDetector = None
+    RemoteConnection = object
+    _HAS_SELENIUM = False
 
 
 class HutrError(RuntimeError):
@@ -282,8 +294,14 @@ def _read_startup(proc: subprocess.Popen) -> tuple[str, str]:
     return match[1].decode("ascii"), match[2].decode("ascii")
 
 
+def _require_selenium():
+    if not _HAS_SELENIUM:
+        raise HutrError("Для app.driver() установите Selenium: pip install 'hutr-sdk[selenium]'")
+
+
 class _Connection(RemoteConnection):
     def __init__(self, client: Hutr):
+        _require_selenium()
         self._client = client
         self._endpoint = client._origin + "/webdriver"
         config = ClientConfig(remote_server_addr=self._endpoint,
@@ -300,32 +318,58 @@ class _Connection(RemoteConnection):
         return json.loads(data)
 
 
-class Driver(webdriver.Remote):
-    def quit(self):
-        if self.session_id is None:
-            return
-        try:
-            super().quit()
-        except InvalidSessionIdException:
-            pass
-        finally:
-            self.session_id = None
+if _HAS_SELENIUM:
+    class Driver(webdriver.Remote):
+        def quit(self):
+            if self.session_id is None:
+                return
+            try:
+                super().quit()
+            except InvalidSessionIdException:
+                pass
+            finally:
+                self.session_id = None
+else:
+    class Driver:
+        pass
 
 
 class Hutr:
-    def __init__(self, origin: str, token: str):
-        match = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/?", origin)
-        if not match or int(match[1]) > 65535:
-            raise ValueError("Укажите локальный адрес Hutr в формате http://127.0.0.1:порт")
+    def __init__(self, origin: str, token: str, *, allow_remote: bool = False):
+        if not isinstance(allow_remote, bool):
+            raise TypeError("allow_remote должен быть логическим значением")
         if not re.fullmatch(r"[0-9a-f]{64}", token):
             raise ValueError("Неверный формат токена Hutr")
-        self._port = int(match[1])
-        self._origin = origin.rstrip("/")
+        if allow_remote:
+            parsed = urlsplit(origin.strip())
+            if (parsed.scheme not in ("http", "https") or not parsed.hostname
+                    or parsed.path not in ("", "/") or parsed.query or parsed.fragment
+                    or parsed.username is not None or parsed.password is not None):
+                raise ValueError("Укажите адрес Hutr в формате http(s)://host:порт")
+            port = parsed.port
+            if port is None:
+                port = 443 if parsed.scheme == "https" else 80
+            if not 1 <= port <= 65535:
+                raise ValueError("Некорректный порт Hutr")
+            self._scheme = parsed.scheme
+            self._host = parsed.hostname
+            self._port = port
+            self._origin = f"{parsed.scheme}://{parsed.netloc}"
+        else:
+            match = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/?", origin)
+            if not match or int(match[1]) > 65535:
+                raise ValueError("Укажите локальный адрес Hutr в формате http://127.0.0.1:порт")
+            self._scheme = "http"
+            self._host = "127.0.0.1"
+            self._port = int(match[1])
+            self._origin = origin.rstrip("/")
+        self._allow_remote = allow_remote
         self._token = token
 
     @classmethod
-    def from_env(cls) -> Hutr:
-        return cls(os.environ["HUTR_ORIGIN"], os.environ["HUTR_TOKEN"])
+    def from_env(cls, *, allow_remote: bool | None = None) -> Hutr:
+        remote = os.environ.get("HUTR_ALLOW_REMOTE") == "1" if allow_remote is None else allow_remote
+        return cls(os.environ["HUTR_ORIGIN"], os.environ["HUTR_TOKEN"], allow_remote=remote)
 
     @classmethod
     @contextmanager
@@ -372,7 +416,8 @@ class Hutr:
         if self._token is None:
             raise HutrError("Сервис Hutr уже закрыт")
         headers = {"Authorization": "Bearer " + self._token, "Content-Type": "application/json"}
-        connection = HTTPConnection("127.0.0.1", self._port, timeout=180)
+        conn_cls = HTTPSConnection if self._scheme == "https" else HTTPConnection
+        connection = conn_cls(self._host, self._port, timeout=180)
         try:
             connection.request(method, path, body.encode("utf-8") if body is not None else None, headers)
             reply = connection.getresponse()
@@ -390,6 +435,134 @@ class Hutr:
         if status >= 400:
             raise HutrError(result.get("error", "Ошибка API Hutr"))
         return result
+
+    def call(self, method: str, **params) -> dict:
+        if not isinstance(method, str) or not method.strip():
+            raise ValueError("Укажите имя метода API")
+        return self._rpc(method.strip(), **params)
+
+    def quick_create_profile(self, *, name: str | None = None, browser: str | None = None,
+                             os: str | None = None, folder: str | None = None,
+                             disposable: bool = False) -> str:
+        if browser is not None and browser not in ("chrome", "edge", "safari", "firefox"):
+            raise ValueError("Допустимые браузеры: chrome, edge, safari, firefox")
+        if os is not None and os not in ("windows", "macos", "linux", "android", "ios"):
+            raise ValueError("Допустимые ОС: windows, macos, linux, android, ios")
+        if not isinstance(disposable, bool):
+            raise TypeError("disposable должен быть логическим значением")
+        spec = {
+            "name": name,
+            "browser": browser,
+            "os": os,
+            "folder": folder,
+            "disposable": disposable,
+        }
+        return self._rpc("quick_create_profile", spec=spec)["id"]
+
+    def duplicate_profile(self, profile_id: str | UUID) -> str:
+        return self._rpc("duplicate_profile", id=str(UUID(str(profile_id))))["id"]
+
+    def delete_profile(self, profile_id: str | UUID, *, wipe_disk: bool = False) -> None:
+        if not isinstance(wipe_disk, bool):
+            raise TypeError("wipe_disk должен быть логическим значением")
+        self._rpc("delete_profile", id=str(UUID(str(profile_id))), wipeDisk=wipe_disk)
+
+    def get_cookies(self, profile_id: str | UUID) -> list[dict]:
+        return self._rpc("get_cookies", id=str(UUID(str(profile_id))))["cookies"]
+
+    def import_cookies_text(self, profile_id: str | UUID, text: str) -> int:
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Передайте куки непустой строкой")
+        return self._rpc("import_cookies_text", id=str(UUID(str(profile_id))), text=text)["imported"]
+
+    def export_cookies(self, profile_id: str | UUID, *, fmt: str = "json") -> str:
+        if fmt not in ("json", "netscape"):
+            raise ValueError("Формат куки: json или netscape")
+        return self._rpc("export_cookies", id=str(UUID(str(profile_id))), format=fmt)["data"]
+
+    def clear_cookies(self, profile_id: str | UUID) -> None:
+        self._rpc("clear_cookies", id=str(UUID(str(profile_id))))
+
+    def cookie_robot(self, profile_id: str | UUID, urls: list[str] | tuple[str, ...], *,
+                     dwell_secs: int = 4, headless: bool = False,
+                     close_after: bool = False) -> dict:
+        if not isinstance(urls, (list, tuple)) or not urls or not all(isinstance(u, str) and u.strip() for u in urls):
+            raise ValueError("Передайте непустой список URL")
+        if type(dwell_secs) is not int or not 1 <= dwell_secs <= 300:
+            raise ValueError("dwell_secs должен быть от 1 до 300")
+        if not isinstance(headless, bool) or not isinstance(close_after, bool):
+            raise TypeError("headless и close_after должны быть логическими значениями")
+        spec = {
+            "urls": list(urls),
+            "dwellSecs": dwell_secs,
+            "headless": headless,
+            "closeAfter": close_after,
+        }
+        return self._rpc("cookie_robot", id=str(UUID(str(profile_id))), spec=spec)
+
+    def move_cursor(self, profile_id: str | UUID, *, selector: str | None = None,
+                    x: float | None = None, y: float | None = None,
+                    from_x: float | None = None, from_y: float | None = None,
+                    duration_ms: int | None = None, click: bool = False,
+                    scroll_y: int = 0, show_cursor: bool | None = None,
+                    tab: str | None = None) -> dict:
+        if selector is None and (x is None or y is None):
+            raise ValueError("Укажите selector или пару координат x и y")
+        spec = {
+            "selector": selector,
+            "x": x,
+            "y": y,
+            "fromX": from_x,
+            "fromY": from_y,
+            "durationMs": duration_ms,
+            "click": bool(click),
+            "scrollY": int(scroll_y),
+            "showCursor": show_cursor,
+            "tab": tab,
+        }
+        return self._rpc("move_cursor", id=str(UUID(str(profile_id))), spec=spec)
+
+    def list_tabs(self, profile_id: str | UUID) -> list[dict]:
+        return self._rpc("list_tabs", id=str(UUID(str(profile_id))))["tabs"]
+
+    def open_tab(self, profile_id: str | UUID, url: str | None = None, *,
+                 background: bool = False) -> dict:
+        return self._rpc("open_tab", id=str(UUID(str(profile_id))), url=url, background=bool(background))
+
+    def activate_tab(self, profile_id: str | UUID, tab: str) -> dict:
+        if not isinstance(tab, str) or not tab.strip():
+            raise ValueError("Укажите идентификатор вкладки")
+        return self._rpc("activate_tab", id=str(UUID(str(profile_id))), tab=tab)
+
+    def close_tab(self, profile_id: str | UUID, tab: str) -> dict:
+        if not isinstance(tab, str) or not tab.strip():
+            raise ValueError("Укажите идентификатор вкладки")
+        return self._rpc("close_tab", id=str(UUID(str(profile_id))), tab=tab)
+
+    def execute(self, profile_id: str | UUID, step: dict, *, tab: str | None = None):
+        if not isinstance(step, dict) or not step.get("action"):
+            raise ValueError("Передайте словарь шага с полем action")
+        return self._rpc("execute", id=str(UUID(str(profile_id))), tab=tab, step=step)
+
+    def cdp_call(self, profile_id: str | UUID, cdp_method: str, params: dict | None = None, *,
+                 tab: str | None = None):
+        if not isinstance(cdp_method, str) or "." not in cdp_method.strip():
+            raise ValueError("Укажите команду CDP в формате Domain.method")
+        if params is not None and not isinstance(params, dict):
+            raise TypeError("params должен быть словарём")
+        return self._rpc(
+            "cdp_call",
+            id=str(UUID(str(profile_id))),
+            tab=tab,
+            cdpMethod=cdp_method.strip(),
+            params=params or {},
+        )
+
+    def check_proxy(self, proxy_id: str | UUID) -> dict:
+        return self._rpc("check_proxy", id=str(UUID(str(proxy_id))))
+
+    def probe_proxy_ip(self, proxy_id: str | UUID) -> dict:
+        return self._rpc("probe_proxy_ip", id=str(UUID(str(proxy_id))))
 
     def submit_operation(self, key: str | UUID, command: dict) -> str:
         key = UUID(str(key))
@@ -734,7 +907,8 @@ class Hutr:
         result = self._rpc("execute", id=str(UUID(str(profile_id))), tab=tab, step=step)
         return result["matched"]
 
-    def driver(self, profile_id: str | UUID, *, options: webdriver.ChromeOptions | None = None) -> Driver:
+    def driver(self, profile_id: str | UUID, *, options=None) -> Driver:
+        _require_selenium()
         target = str(UUID(str(profile_id)))
         options = deepcopy(options) if options is not None else webdriver.ChromeOptions()
         options.set_capability("hutr:profileId", target)

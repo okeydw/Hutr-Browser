@@ -1785,6 +1785,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hutr-daemon"
+version = "1.4.3"
+dependencies = [
+ "anyhow",
+ "hutr-core",
+ "hutr-launcher",
+ "hutr-mcp",
+ "hutr-sdk",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "hutr-desktop"
 version = "1.4.3"
 dependencies = [

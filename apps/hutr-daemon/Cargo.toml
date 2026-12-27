@@ -1,0 +1,20 @@
+[package]
+name = "hutr-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hutr-daemon"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+hutr-core.workspace = true
+hutr-launcher.workspace = true
+hutr-mcp.workspace = true
+hutr-sdk.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
