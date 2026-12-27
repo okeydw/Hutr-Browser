@@ -61,6 +61,7 @@ struct Backend {
     runtime: Option<tokio::runtime::Runtime>,
     manager: Option<Arc<Manager>>,
     owned_profiles: HashSet<Uuid>,
+    active_profile: Option<Uuid>,
 }
 
 impl Backend {
@@ -69,6 +70,7 @@ impl Backend {
             runtime: None,
             manager: None,
             owned_profiles: HashSet::new(),
+            active_profile: None,
         }
     }
 
@@ -204,6 +206,7 @@ fn execute_tool(
             let out = backend.call_rpc(data, rpc_json, Some(commands::Rpc::QuickCreateProfile { spec }))?;
             if let Some(id) = out["id"].as_str().and_then(|s| Uuid::parse_str(s).ok()) {
                 let _ = Backend::enable_mcp_share(data, id);
+                backend.active_profile = Some(id);
             }
             Ok(out)
         }
@@ -432,6 +435,7 @@ fn execute_tool(
             )?;
             if let Some(id) = out["id"].as_str().and_then(|s| Uuid::parse_str(s).ok()) {
                 let _ = Backend::enable_mcp_share(data, id);
+                backend.active_profile = Some(id);
             }
             Ok(out)
         }
@@ -490,11 +494,15 @@ fn execute_tool(
             let id = parse_uuid(args, "profile_id")?;
             let wipe_disk = args.get("wipe_disk").and_then(Value::as_bool).unwrap_or(false);
             let rpc_json = json!({"method": "delete_profile", "id": id, "wipeDisk": wipe_disk});
-            backend.call_rpc(
+            let out = backend.call_rpc(
                 data,
                 rpc_json,
                 Some(commands::Rpc::DeleteProfile { id, wipe_disk }),
-            )
+            )?;
+            if backend.active_profile == Some(id) {
+                backend.active_profile = None;
+            }
+            Ok(out)
         }
         "launch_profile" => {
             let id = parse_uuid(args, "profile_id")?;
@@ -508,6 +516,7 @@ fn execute_tool(
             if used_local {
                 backend.owned_profiles.insert(id);
             }
+            backend.active_profile = Some(id);
             Ok(out)
         }
         "stop_profile" => {
@@ -515,6 +524,9 @@ fn execute_tool(
             let rpc_json = json!({"method": "stop", "id": id});
             let out = backend.call_rpc(data, rpc_json, Some(commands::Rpc::Stop { id }))?;
             backend.owned_profiles.remove(&id);
+            if backend.active_profile == Some(id) {
+                backend.active_profile = None;
+            }
             Ok(out)
         }
         "list_tabs" => {
@@ -811,15 +823,75 @@ fn respond_with_backend(
             let Some(name) = params["name"].as_str() else {
                 return error(-32602, "Missing tool name");
             };
-            if name.starts_with("browser_") && address.is_some() {
-                let request = json!({
+            if name.starts_with("browser_") {
+                if let Some(addr) = address {
+                    let request = json!({
+                        "name": name,
+                        "arguments": args.as_object().cloned().unwrap_or_default()
+                    });
+                    if actions::parse(&request).is_err() {
+                        return error(-32602, "Invalid browser tool or arguments");
+                    }
+                    let result = share::call(addr, &request);
+                    return Some(json!({"jsonrpc":"2.0","id":id,"result":result}));
+                }
+                if name == "browser_release" {
+                    if args.as_object().is_some_and(|m| !m.is_empty()) {
+                        return error(-32602, "Invalid browser tool or arguments");
+                    }
+                    backend.active_profile = None;
+                    return Some(json!({"jsonrpc":"2.0","id":id,"result":share::content(json!({"released":true}))}));
+                }
+                let mut action_args = args.as_object().cloned().unwrap_or_default();
+                let explicit_profile_id = match action_args.remove("profile_id") {
+                    Some(val) => match val.as_str().and_then(|s| Uuid::parse_str(s).ok()) {
+                        Some(pid) => Some(pid),
+                        None => return error(-32602, "Invalid profile_id"),
+                    },
+                    None => None,
+                };
+                let tab = match action_args.remove("tab") {
+                    Some(val) => match val.as_str() {
+                        Some(t) => Some(t.to_owned()),
+                        None => return error(-32602, "Invalid tab"),
+                    },
+                    None => None,
+                };
+                let action_req = json!({
                     "name": name,
-                    "arguments": args.as_object().cloned().unwrap_or_default()
+                    "arguments": Value::Object(action_args)
                 });
-                if actions::parse(&request).is_err() {
+                if actions::parse(&action_req).is_err() {
                     return error(-32602, "Invalid browser tool or arguments");
                 }
-                let result = share::call(address.unwrap(), &request);
+                let profile_id = match explicit_profile_id.or(backend.active_profile) {
+                    Some(pid) => pid,
+                    None => {
+                        let res = share::content(json!({
+                            "error": "Укажите profile_id или сначала создайте/запустите профиль через quick_create_profile / launch_profile"
+                        }));
+                        return Some(json!({"jsonrpc":"2.0","id":id,"result":res}));
+                    }
+                };
+                backend.active_profile = Some(profile_id);
+                let rpc_json = json!({
+                    "method": "browser_action",
+                    "id": profile_id,
+                    "tab": tab,
+                    "action": action_req
+                });
+                let result = match backend.call_rpc(
+                    data,
+                    rpc_json,
+                    Some(commands::Rpc::BrowserAction {
+                        id: profile_id,
+                        tab,
+                        action: action_req,
+                    }),
+                ) {
+                    Ok(val) => share::content(val),
+                    Err(err) => share::content(json!({"error": err.to_string()})),
+                };
                 return Some(json!({"jsonrpc":"2.0","id":id,"result":result}));
             }
             let clean_args = if args.is_null() { json!({}) } else { args.clone() };

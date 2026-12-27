@@ -1,0 +1,92 @@
+name: Build macOS
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: Build macos-aarch64
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      PLATFORM: macos-aarch64
+      PYTHONUTF8: '1'
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Validate version
+        run: |
+          version=$(tr -d '\r\n' < packaging/release-version.txt)
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          python -c 'import sys,tomllib; root=tomllib.load(open("Cargo.toml","rb")); sdk=tomllib.load(open("crates/hutr-sdk/Cargo.toml","rb")); v=sys.argv[1]; assert root["workspace"]["package"]["version"]==v; assert sdk["package"]["version"] in (v, {"workspace": True})' "${version#v}"
+          echo "VERSION=${version#v}" >> "$GITHUB_ENV"
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup override set stable
+      - name: Check Rust
+        run: |
+          cargo clippy --workspace --all-targets --locked
+          cargo test --workspace --locked
+      - name: Compile release
+        run: cargo build --locked --release --bin hutr-browser
+      - name: macOS package
+        run: |
+          mkdir -p dist
+          bash scripts/package_macos.sh
+          cp LICENSE "dist/Hutr.app/Contents/Resources/LICENSE"
+          cp packaging/components.txt "dist/Hutr.app/Contents/Resources/components.txt"
+          tar -C dist -czf "dist/Hutr-Full-${VERSION}-macos-arm64.tar.gz" Hutr.app
+          hdiutil create -volname "Hutr Browser" -srcfolder dist/Hutr.app -ov -format UDZO "dist/Hutr-Full-${VERSION}-macos-arm64.dmg"
+          rm -rf dist/Hutr.app
+      - name: Checksums
+        run: |
+          cd dist
+          shasum -a 256 -- * > "SHA256SUMS-$PLATFORM"
+          shasum -a 256 -c "SHA256SUMS-$PLATFORM"
+          cat "SHA256SUMS-$PLATFORM"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Hutr-Full-${{ env.VERSION }}-${{ env.PLATFORM }}
+          path: dist/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload to release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 20); do
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" \
+                "dist/Hutr-Full-${VERSION}-macos-arm64.dmg" \
+                "dist/Hutr-Full-${VERSION}-macos-arm64.tar.gz" \
+                "dist/SHA256SUMS-$PLATFORM" \
+                --clobber
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "Release $TAG did not appear in time"
+          exit 1

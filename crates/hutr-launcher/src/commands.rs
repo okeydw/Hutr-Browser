@@ -284,6 +284,12 @@ pub enum Rpc {
         #[serde(default)]
         params: Value,
     },
+    BrowserAction {
+        id: Uuid,
+        #[serde(default)]
+        tab: Option<String>,
+        action: Value,
+    },
 }
 
 pub async fn dispatch(manager: Arc<Manager>, request: Rpc) -> Result<Value> {
@@ -504,6 +510,10 @@ pub async fn dispatch(manager: Arc<Manager>, request: Rpc) -> Result<Value> {
         Rpc::CdpCall { id, tab, cdp_method, params } => {
             let params = if params.is_null() { json!({}) } else { params };
             manager.cdp_call(id, tab.as_deref(), &cdp_method, params).await
+        }
+        Rpc::BrowserAction { id, tab, action } => {
+            let parsed = crate::copilot::actions::parse(&action)?;
+            manager.agent_browser_action(id, tab.as_deref(), parsed).await
         }
     }
 }

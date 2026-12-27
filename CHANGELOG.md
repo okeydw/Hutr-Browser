@@ -8,6 +8,8 @@
 - Добавлен автономный headless-демон `hutr-daemon` без GUI-зависимостей, сборка в Docker / Docker Compose, переменные `HUTR_BIND` / `HUTR_TOKEN` и прямой RPC-метод `cdp_call`.
 - Добавлены клиенты SDK без лишних зависимостей и документация на 9 языках: Rust, Python, JavaScript/TypeScript, Go, C#, C, C++, Ruby и Bash.
 - Добавлен переносимый скил для нейросетей и агентов (`docs/hutr-browser-skill/SKILL.md`).
+- Прямой доступ MCP к инструментам `browser_*` (`browser_snapshot`, `browser_take_screenshot`, `browser_click`, `browser_type` и др.) для созданных агентом и разрешённых для MCP профилей без ручного `HUTR_MCP_SHARE`.
+- Сборка macOS вынесена в отдельный неблокирующий workflow `Build macOS`, чтобы не задерживать релизы Windows и Linux.
 
 ## v1.4.2
 

@@ -61,4 +61,35 @@ impl Manager {
         );
         session.browser.shared_action(tab, action).await
     }
+
+    fn agent_mcp_session(&self, profile: Uuid) -> Result<Arc<Session>> {
+        let session = self.session(profile)?;
+        ensure!(
+            session.webdriver_id.is_none() && !self.closing(),
+            "Профилем управляет Selenium или приложение завершает работу"
+        );
+        ensure!(
+            self.store.workspace(profile)?.mcp
+                && !self.store.snapshot()?.archived_at.contains_key(&profile),
+            "Доступ MCP к профилю отключён"
+        );
+        Ok(session)
+    }
+
+    pub async fn agent_browser_action(
+        &self,
+        profile: Uuid,
+        tab: Option<&str>,
+        action: Action,
+    ) -> Result<Value> {
+        let session = self.agent_mcp_session(profile)?;
+        let _operation = tokio::time::timeout(Duration::from_secs(3), session.operation.lock())
+            .await
+            .context("Профиль занят другим действием. Повторите запрос")?;
+        ensure!(
+            Arc::ptr_eq(&session, &self.agent_mcp_session(profile)?),
+            "Сессия профиля изменилась"
+        );
+        session.browser.agent_action(tab, action).await
+    }
 }

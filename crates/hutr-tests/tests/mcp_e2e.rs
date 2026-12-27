@@ -137,4 +137,70 @@ fn mcp_end_to_end_unique_tools_profiles_cookies_proxies() {
         12,
     );
     assert!(rt["result"]["content"][0]["text"].as_str().unwrap().contains("targetChromium"));
+
+    for tool_name in [
+        "browser_snapshot",
+        "browser_take_screenshot",
+        "browser_click",
+        "browser_type",
+        "browser_navigate",
+        "browser_release",
+    ] {
+        assert!(names.contains(tool_name), "Missing direct MCP tool: {tool_name}");
+    }
+    let snap_tool = tools
+        .iter()
+        .find(|t| t["name"] == "browser_snapshot")
+        .unwrap();
+    assert!(snap_tool["inputSchema"]["properties"]["profile_id"].is_object());
+    assert!(snap_tool["inputSchema"]["properties"]["tab"].is_object());
+
+    let no_profile = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "browser_snapshot", "arguments": {}}),
+        13,
+    );
+    assert_eq!(no_profile["result"]["isError"], true);
+
+    let released = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "browser_release", "arguments": {}}),
+        14,
+    );
+    assert!(released["result"]["isError"].is_null());
+    assert!(
+        released["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("released")
+    );
+
+    let bad_arg = call(
+        dir.path(),
+        &mut ready,
+        "tools/call",
+        json!({"name": "browser_snapshot", "arguments": {"unexpected": 1}}),
+        15,
+    );
+    assert_eq!(bad_arg["error"]["code"], -32602);
+
+    let mut share_ready = true;
+    let share_list = hutr_mcp::respond_for(
+        dir.path(),
+        &json!({"jsonrpc": "2.0", "id": 16, "method": "tools/list", "params": {}}),
+        &mut share_ready,
+        Some("127.0.0.1:1234"),
+    )
+    .unwrap();
+    let share_snap = share_list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "browser_snapshot")
+        .unwrap();
+    assert!(share_snap["inputSchema"]["properties"]["profile_id"].is_null());
 }

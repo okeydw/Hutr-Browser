@@ -339,6 +339,16 @@ pub fn catalog(include_browser_actions: bool) -> Vec<Value> {
     ];
     if include_browser_actions {
         list.extend(hutr_launcher::copilot::actions::tools());
+    } else {
+        for mut tool in hutr_launcher::copilot::actions::tools() {
+            if tool["name"].as_str() != Some("browser_release")
+                && let Some(props) = tool["inputSchema"]["properties"].as_object_mut()
+            {
+                props.insert("profile_id".into(), json!({"type": "string"}));
+                props.insert("tab".into(), json!({"type": "string"}));
+            }
+            list.push(tool);
+        }
     }
     list
 }

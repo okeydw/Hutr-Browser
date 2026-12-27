@@ -87,11 +87,70 @@ impl Browser {
                 sleep(Duration::from_millis(32)).await;
             }
         }).await.context("Вкладка не стала видимой")??;
+        self.run_page_action(&session, context, &tab.origin, action, true).await
+    }
+
+    pub(crate) async fn agent_action(&self, tab: Option<&str>, action: Action) -> Result<Value> {
+        let session = self.tab(tab).await?;
+        if let Action::BrowserNavigate { url } = action {
+            ensure!(
+                actions::origin(&url).is_some(),
+                "Допустимы только адреса HTTP и HTTPS"
+            );
+            let response = self
+                .cdp
+                .call(Some(&session), "Page.navigate", json!({"url":url}))
+                .await?;
+            ensure!(!response["errorText"].is_string(), "Переход не удался");
+            return Ok(json!({"ok":true}));
+        }
+        let tree = self
+            .cdp
+            .call(Some(&session), "Page.getFrameTree", json!({}))
+            .await?;
+        let frame = &tree["frameTree"]["frame"];
+        let frame_id = frame["id"].as_str().context("Фрейм недоступен")?;
+        let origin = frame["url"]
+            .as_str()
+            .and_then(actions::origin)
+            .context("Откройте HTTP или HTTPS страницу перед взаимодействием")?;
+        let world = self
+            .cdp
+            .call(
+                Some(&session),
+                "Page.createIsolatedWorld",
+                json!({"frameId":frame_id,"worldName":"hutr-shared-page"}),
+            )
+            .await?;
+        let context = world["executionContextId"]
+            .as_i64()
+            .context("Вкладка загружается")?;
+        self.cdp.call(Some(&session), "Page.bringToFront", json!({})).await?;
+        timeout(Duration::from_secs(2), async {
+            loop {
+                let ready = self.eval(&session, "document.visibilityState === 'visible'", Some(context)).await?;
+                if ready == true {
+                    return Ok::<_, anyhow::Error>(());
+                }
+                sleep(Duration::from_millis(32)).await;
+            }
+        }).await.context("Вкладка не стала видимой")??;
+        self.run_page_action(&session, context, &origin, action, false).await
+    }
+
+    async fn run_page_action(
+        &self,
+        session: &str,
+        context: i64,
+        origin: &str,
+        action: Action,
+        strict_origin: bool,
+    ) -> Result<Value> {
         let page = SharedPage {
             browser: self,
-            session: &session,
+            session,
             context,
-            origin: &tab.origin,
+            origin,
         };
         let signal = page.inspect("status", Value::Null).await?;
         match action {
@@ -100,7 +159,7 @@ impl Browser {
                 let image = self
                     .cdp
                     .call(
-                        Some(&session),
+                        Some(session),
                         "Page.captureScreenshot",
                         json!({"format":"jpeg","quality":82,"captureBeyondViewport":false}),
                     )
@@ -171,7 +230,7 @@ impl Browser {
                 let (x, y) = page.point(&target).await?;
                 self.cdp
                     .call(
-                        Some(&session),
+                        Some(session),
                         "Input.dispatchMouseEvent",
                         json!({"type":"mouseWheel","x":x,"y":y,"deltaX":dx,"deltaY":dy}),
                     )
@@ -180,7 +239,7 @@ impl Browser {
             Action::BrowserType { text } => {
                 page.inspect("editable", Value::Null).await?;
                 self.cdp
-                    .call(Some(&session), "Input.insertText", json!({"text":text}))
+                    .call(Some(session), "Input.insertText", json!({"text":text}))
                     .await?;
             }
             Action::BrowserPressKey { key, shift } => {
@@ -194,7 +253,7 @@ impl Browser {
                 for down in [true, false] {
                     webdriver_keys::action_key(
                         self,
-                        &session,
+                        session,
                         ch,
                         down,
                         if shift { 8 } else { 0 },
@@ -218,13 +277,20 @@ impl Browser {
                 }
             }
             Action::BrowserNavigate { url } => {
-                ensure!(
-                    actions::origin(&url).as_deref() == Some(tab.origin.as_str()),
-                    "Можно переходить только в пределах выбранного сайта"
-                );
+                if strict_origin {
+                    ensure!(
+                        actions::origin(&url).as_deref() == Some(origin),
+                        "Можно переходить только в пределах выбранного сайта"
+                    );
+                } else {
+                    ensure!(
+                        actions::origin(&url).is_some(),
+                        "Допустимы только адреса HTTP и HTTPS"
+                    );
+                }
                 let response = self
                     .cdp
-                    .call(Some(&session), "Page.navigate", json!({"url":url}))
+                    .call(Some(session), "Page.navigate", json!({"url":url}))
                     .await?;
                 ensure!(!response["errorText"].is_string(), "Переход не удался");
             }
