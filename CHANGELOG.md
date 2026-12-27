@@ -5,6 +5,9 @@
 - Добавлены системные пресеты `iOS` (Safari, WebKit) и `Android` (Chrome) с автоматической миграцией для существующих баз.
 - Добавлена мобильная эмуляция: экраны, масштаб, сенсорный ввод (Touch), мобильные GPU, User-Agent, Client Hints и CDP-метрики.
 - Добавлен выбор систем `iOS` и `Android` в редакторе профиля, мастере настройки, быстром создании профиля и MCP.
+- Добавлен автономный headless-демон `hutr-daemon` без GUI-зависимостей, сборка в Docker / Docker Compose, переменные `HUTR_BIND` / `HUTR_TOKEN` и прямой RPC-метод `cdp_call`.
+- Добавлены клиенты SDK без лишних зависимостей и документация на 9 языках: Rust, Python, JavaScript/TypeScript, Go, C#, C, C++, Ruby и Bash.
+- Добавлен переносимый скил для нейросетей и агентов (`docs/hutr-browser-skill/SKILL.md`).
 
 ## v1.4.2
 
