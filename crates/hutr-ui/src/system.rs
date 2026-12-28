@@ -14,6 +14,7 @@ pub(super) struct SystemPanel {
     source: String,
     progress: Arc<AtomicU64>,
     installing: Option<mpsc::Receiver<Result<Uuid>>>,
+    clean_auth: Option<mpsc::Receiver<Result<String>>>,
     message: Option<(bool, String)>,
 }
 
@@ -129,10 +130,11 @@ impl SystemPanel {
         &mut self,
         ui: &mut Ui,
         p: Palette,
-        app: &Manager,
+        app: &Arc<Manager>,
         config: &Value,
         data: &Path,
         tab: usize,
+        rt: &tokio::runtime::Handle,
     ) {
         let profiles = views::entries(&config["profiles"])
             .into_iter()
@@ -223,28 +225,35 @@ impl SystemPanel {
                     }
                 }
                 let list = self.packages.as_ref().unwrap();
+                let system_chrome = hutr_launcher::engine::find_system_chrome();
                 let name = |(id, version): &(Uuid, String)| {
                     format!("Chromium {version}   ·   {}", &id.to_string()[..8])
                 };
                 let default = "Стандартный движок Hutr";
-                let title = next
-                    .managed
-                    .map(|key| {
-                        list.iter()
-                            .find(|(k, _)| *k == key)
-                            .map(name)
-                            .unwrap_or_else(|| "Копия недоступна".into())
-                    })
-                    .unwrap_or_else(|| default.into());
+                let system_label = "Системный Google Chrome";
+                let title = if let Some(key) = next.managed {
+                    list.iter()
+                        .find(|(k, _)| *k == key)
+                        .map(name)
+                        .unwrap_or_else(|| "Копия недоступна".into())
+                } else if next.system_chrome {
+                    system_label.into()
+                } else {
+                    default.into()
+                };
                 controls::caption(ui, "Движок при следующем запуске");
                 controls::select("tools-engine")
                     .width(ui.available_width())
                     .selected_text(title)
                     .show_ui(ui, |ui| {
-                        controls::option(ui, &mut next.managed, None, default);
+                        let mut choice = (next.managed, next.system_chrome);
+                        controls::option(ui, &mut choice, (None, false), default);
+                        controls::option(ui, &mut choice, (None, true), system_label);
                         for pair in list {
-                            controls::option(ui, &mut next.managed, Some(pair.0), name(pair));
+                            controls::option(ui, &mut choice, (Some(pair.0), false), name(pair));
                         }
+                        next.managed = choice.0;
+                        next.system_chrome = choice.1;
                     });
                 if let Some(key) = next.managed {
                     match engines::binary(data, key) {
@@ -261,12 +270,59 @@ impl SystemPanel {
                             return;
                         }
                     }
+                } else if next.system_chrome {
+                    match &system_chrome {
+                        Some(path) => {
+                            ui.add(
+                                Label::new(
+                                    RichText::new(path.display().to_string()).color(p.muted),
+                                )
+                                .wrap(),
+                            );
+                        }
+                        None => {
+                            ui.colored_label(
+                                p.red,
+                                "Google Chrome не найден. Установите Google Chrome или выберите стандартный движок Hutr.",
+                            );
+                        }
+                    }
                 } else {
                     ui.colored_label(
                         p.muted,
                         "Используется комплект приложения или путь HUTR_CHROMIUM.",
                     );
                 }
+                ui.separator();
+                let launching_clean = self.clean_auth.is_some();
+                if ui
+                    .add_enabled(
+                        !launching_clean,
+                        controls::GlowButton::new("Чистый запуск без CDP (вход в Google)"),
+                    )
+                    .clicked()
+                {
+                    let manager = app.clone();
+                    let (tx, rx) = mpsc::channel();
+                    self.clean_auth = Some(rx);
+                    self.message = None;
+                    rt.spawn(async move {
+                        let result = manager
+                            .start_clean_auth(id, None)
+                            .await
+                            .map(|val| {
+                                val["binary"]
+                                    .as_str()
+                                    .unwrap_or("браузер")
+                                    .to_owned()
+                            });
+                        let _ = tx.send(result);
+                    });
+                }
+                ui.colored_label(
+                    p.muted,
+                    "Открывает профиль без отладки CDP, расширений и скриптов (через системный Google Chrome, если он установлен). Войдите в аккаунт, закройте окно и затем запускайте профиль как обычно.",
+                );
             }
             _ => {
                 controls::check(ui, &mut next.mcp, "Показывать этот профиль клиентам MCP");
@@ -297,6 +353,28 @@ impl SystemPanel {
                     }
                 }
                 self.loading=None;
+            }
+        }
+        if let Some(rx) = &self.clean_auth {
+            let mut done = true;
+            match rx.try_recv() {
+                Ok(Ok(binary)) => {
+                    self.message = Some((
+                        true,
+                        format!("Открыт чистый браузер без CDP ({binary}). После входа закройте окно."),
+                    ));
+                }
+                Ok(Err(e)) => self.message = Some((false, e.to_string())),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.message = Some((false, "Чистый запуск прерван".into()))
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    done = false;
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                }
+            }
+            if done {
+                self.clean_auth = None;
             }
         }
         if let Some(rx) = &self.installing {
@@ -424,7 +502,7 @@ impl SystemPanel {
             p.card().inner_margin(18).show(ui,|ui|{
                 ui.set_width(ui.available_width());
                 heading(ui,match tab{4=>"Файлы профиля",5=>"Выбор Chromium",_=>"Разрешения MCP"},19.);
-                self.profile(ui,p,app,config,data,tab);
+                self.profile(ui,p,app,config,data,tab,rt);
             });
             if tab==5{
                 p.card().inner_margin(18).show(ui,|ui|{ui.set_width(ui.available_width());self.packages(ui,p,data,rt);});
@@ -451,7 +529,7 @@ impl SystemPanel {
                     ui.label("1. В клиенте с поддержкой MCP выберите модель и укажите ключ провайдера, если он нужен.");
                     ui.label("2. Скопируйте конфигурацию и добавьте сервер hutr в настройки MCP клиента (stdio).");
                     ui.label("3. Проверьте подключение в клиенте. Попросите показать версию Hutr или список разрешённых профилей.");
-                    ui.colored_label(p.muted, "Без разрешения на вкладку доступны только runtime_status и list_profiles.");
+                    ui.colored_label(p.muted, "Для разрешённых и созданных агентом профилей доступны запуск, вкладки, куки, прокси, курсор и действия browser_* напрямую. Для строгой выдачи одной пользовательской вкладки используйте «Показать открытые вкладки».");
                     match config {
                         Ok(config) => {
                             ui.collapsing("Посмотреть JSON", |ui| {

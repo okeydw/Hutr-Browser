@@ -544,6 +544,16 @@ fn execute_tool(
             backend.active_profile = Some(id);
             Ok(out)
         }
+        "launch_clean_auth" => {
+            let id = parse_uuid(args, "profile_id")?;
+            let url = args.get("url").and_then(Value::as_str).map(str::to_owned);
+            let rpc_json = json!({"method": "start_clean_auth", "id": id, "url": url});
+            backend.call_rpc(
+                data,
+                rpc_json,
+                Some(commands::Rpc::StartCleanAuth { id, url }),
+            )
+        }
         "stop_profile" => {
             let id = parse_uuid(args, "profile_id")?;
             let rpc_json = json!({"method": "stop", "id": id});

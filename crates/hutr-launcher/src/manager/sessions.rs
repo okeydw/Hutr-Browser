@@ -252,8 +252,10 @@ impl Manager {
             None => {
                 let options = self.store.workspace(id)?;
                 let binary = match options.managed {
-                    Some(key)=>crate::engines::binary(&self.data,key)?,
-                    None=>self.chromium.binary().await?,
+                    Some(key) => crate::engines::binary(&self.data, key)?,
+                    None if options.system_chrome => crate::engine::find_system_chrome()
+                        .context("Системный Google Chrome не найден. Установите Google Chrome или выберите стандартный движок Hutr")?,
+                    None => self.chromium.binary().await?,
                 };
                 let folders = (!options.shared_folders).then(||hutr_core::workspace::root(&self.data,id));
                 let interactive = self.launcher_enabled && webdriver_id.is_none() && !self.headless && !headless;
@@ -413,6 +415,81 @@ impl Manager {
                     let _ = self.stop_locked(id).await;
                 }).await;
         }
+    }
+
+    pub async fn start_clean_auth(&self, id: Uuid, url: Option<&str>) -> Result<Value> {
+        let _start = self.lifecycle(id).lock_owned().await;
+        ensure!(!self.closing(), "Hutr завершает работу");
+        ensure!(
+            !self.sessions.lock().unwrap().contains_key(&id),
+            "Сначала остановите профиль перед чистым запуском"
+        );
+        let config = self.store.snapshot()?;
+        let profile = config.profiles.get(&id).context("Профиль не найден")?;
+        let settings = ProfileSettings::resolve(
+            profile,
+            profile.preset_id.and_then(|preset| config.presets.get(&preset)),
+        );
+        ensure!(
+            settings.runtime == ProfileRuntime::Local,
+            "Чистый запуск доступен только для локальных профилей"
+        );
+        let target_url = match url.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => hutr_core::model::web_url(raw)?.to_string(),
+            None => "https://accounts.google.com/".to_owned(),
+        };
+        let directory = self.data.join("profiles").join(id.to_string());
+        std::fs::create_dir_all(&directory)?;
+        let lock = Browser::lock_profile(&directory)?;
+        drop(lock);
+        let options = self.store.workspace(id)?;
+        let binary = match options.managed {
+            Some(key) => crate::engines::binary(&self.data, key)?,
+            None => match crate::engine::find_system_chrome() {
+                Some(chrome) => chrome,
+                None => self.chromium.binary().await?,
+            },
+        };
+        let folders = (!options.shared_folders).then(|| hutr_core::workspace::root(&self.data, id));
+        if let Some(root) = &folders {
+            hutr_core::workspace::prepare(root)?;
+        }
+        let binding = settings.proxy.clone().unwrap_or_default();
+        let (gateway, tunnel) = match binding {
+            Binding::Direct => (None, None),
+            Binding::Tunnel(key) => {
+                let record = config.tunnels.get(&key).context("Туннель не найден")?;
+                let (tunnel, gateway) = self.start_tunnel(key, record).await?;
+                (Some(gateway), Some(tunnel))
+            }
+            _ => (
+                Some(Arc::new(
+                    Gateway::listen(self.candidate(&config, &binding)).await?,
+                )),
+                None,
+            ),
+        };
+        let command = crate::engine::clean_auth_command(
+            &binary,
+            &directory,
+            gateway.as_deref().map(Gateway::address),
+            folders.as_deref(),
+            &target_url,
+        );
+        let mut child = tokio::process::Command::from(command)
+            .spawn()
+            .context("Не удалось запустить браузер для чистого входа")?;
+        tokio::spawn(async move {
+            let _ = child.wait().await;
+            drop(gateway);
+            drop(tunnel);
+        });
+        Ok(json!({
+            "id": id,
+            "mode": "clean_auth",
+            "binary": binary.display().to_string(),
+            "url": target_url
+        }))
     }
 
     pub async fn stop(&self, id: Uuid) -> Result<Value> {

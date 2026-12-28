@@ -12,6 +12,7 @@ use uuid::Uuid;
 pub struct Options {
     pub shared_folders: bool,
     pub managed: Option<Uuid>,
+    pub system_chrome: bool,
     pub mcp: bool,
 }
 

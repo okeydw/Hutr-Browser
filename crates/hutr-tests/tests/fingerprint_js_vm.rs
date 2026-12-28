@@ -254,3 +254,57 @@ assert.strictEqual(sb.Screen.prototype.availHeight, sb.Screen.prototype.height);
 "#
     ));
 }
+
+#[test]
+fn chrome_fingerprint_preserves_navigator_prototype_and_headers() {
+    let mut em = randomize_persona(TargetBrowser::Chrome, BrowserOs::Windows, Some("135.0.7049.42"));
+    em.canvas_noise = false;
+    em.audio_noise = false;
+    let rules = generate_header_rules(&em, Some("135.0.7049.42"));
+    let headers = rules[0]["action"]["requestHeaders"].as_array().unwrap();
+    assert!(
+        !headers
+            .iter()
+            .any(|h| h["header"] == "X-Client-Data" && h["operation"] == "remove"),
+        "Chrome profile must not strip X-Client-Data"
+    );
+    let injected = generate_fingerprint_script_with_version(&em, Some("135.0.7049.42"));
+    let escaped = serde_json::to_string(&injected).unwrap();
+    run_node(&format!(
+        r#"
+const vm = require("vm");
+const assert = require("assert");
+function Navigator() {{}}
+function NavigatorUAData() {{}}
+Navigator.prototype.webdriver = false;
+Navigator.prototype.userAgent = "orig";
+Navigator.prototype.appVersion = "orig";
+Navigator.prototype.platform = "Win32";
+Navigator.prototype.vendor = "Google Inc.";
+Navigator.prototype.productSub = "20030107";
+Navigator.prototype.language = "en-US";
+Navigator.prototype.languages = ["en-US"];
+Navigator.prototype.hardwareConcurrency = 4;
+Navigator.prototype.deviceMemory = 8;
+Navigator.prototype.maxTouchPoints = 0;
+Navigator.prototype.userAgentData = new NavigatorUAData();
+const navigator = new Navigator();
+const sb = {{
+  Navigator,
+  NavigatorUAData,
+  navigator,
+  screen: {{}},
+  chrome: {{}}
+}};
+sb.window = sb;
+sb.self = sb;
+sb.globalThis = sb;
+vm.createContext(sb);
+vm.runInContext({escaped}, sb);
+assert.deepStrictEqual(Object.getOwnPropertyNames(sb.navigator), []);
+assert.deepStrictEqual(Object.getOwnPropertySymbols(sb), []);
+assert.strictEqual(sb.navigator.userAgentData instanceof sb.NavigatorUAData, true);
+assert.strictEqual(sb.navigator.userAgentData.platform, "Windows");
+"#
+    ));
+}

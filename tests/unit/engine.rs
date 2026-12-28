@@ -474,7 +474,7 @@ async fn pending_tab_does_not_block_another_tab() -> Result<()> {
         viewer_tabs: None,
         errors: Default::default(), driver_tab: Default::default(), driver_uploads: Default::default(), driver_frame: Default::default(), driver_timeouts: Default::default(),
         driver_context: None, tab_changes: watch::Sender::new(()), profile_lock: Mutex::new(None) };
-    browser.watch_tabs(Emulation { reduced_motion: true, ..Default::default() });
+    browser.watch_tabs(Emulation { reduced_motion: true, ..Default::default() }, true);
     timeout(Duration::from_secs(3), async {
         for name in ["slow", "ready"] {
             cdp.receive(json!({"method":"Target.attachedToTarget","params":{"sessionId":name,"targetInfo":{"targetId":name}}}));
@@ -1008,4 +1008,32 @@ async fn local_media_preview() -> Result<()> {
     }.await;
     browser.stop().await;
     result
+}
+
+#[test]
+fn blink_features_deduplicate_and_clean_auth_omits_cdp() {
+    let emulation = Emulation {
+        disable_webgpu: true,
+        launch_flags: Some(vec![
+            "--disable-blink-features=AutomationControlled,CustomFeat".into(),
+            "--disable-blink-features=CustomFeat,OtherFeat".into(),
+        ]),
+        ..Default::default()
+    };
+    let merged = collect_disabled_blink_features(Some(&emulation));
+    assert_eq!(merged, vec!["AutomationControlled", "CustomFeat", "OtherFeat", "WebGPU"]);
+
+    let cmd = clean_auth_command(
+        Path::new("chrome.exe"),
+        Path::new("profile"),
+        Some("127.0.0.1:8899".parse().unwrap()),
+        None,
+        "https://accounts.google.com/",
+    );
+    let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert!(!args.iter().any(|a| a.contains("remote-debugging")));
+    assert!(!args.iter().any(|a| a.contains("load-extension")));
+    assert!(!args.iter().any(|a| a.contains("disable-background-networking")));
+    assert!(args.iter().any(|a| a == "--proxy-server=http://127.0.0.1:8899"));
+    assert!(args.iter().any(|a| a == "https://accounts.google.com/"));
 }

@@ -56,6 +56,7 @@ Hutr Browser — мультипрофильный антидетект-брау�
 | `update_profile` | `profile_id` (обяз.), `name?`, `proxy_id?` (пустая строка = direct), `start_urls?`, `icon?`, `icon_color?` | Обновить имя, прокси, стартовые URL или иконку профиля. |
 | `delete_profile` | `profile_id` (обяз.), `wipe_disk?` | Удалить остановленный профиль (с опциональным удалением данных с диска). |
 | `launch_profile` | `profile_id` (обяз.), `headless?` | Запустить профиль. |
+| `launch_clean_auth` | `profile_id` (обяз.), `url?` | Запустить остановленный локальный профиль без CDP, расширений и JS-инъекций (предпочтительно через системный Google Chrome) для входа в Google-аккаунт; куки сохраняются в папке профиля. |
 | `stop_profile` | `profile_id` (обяз.) | Остановить запущенный профиль. |
 
 При создании профиля через `create_profile` или `quick_create_profile` через MCP для него автоматически включается флаг публикации в MCP.

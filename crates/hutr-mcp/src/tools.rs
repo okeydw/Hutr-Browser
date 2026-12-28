@@ -125,6 +125,16 @@ pub fn catalog(include_browser_actions: bool) -> Vec<Value> {
             false,
         ),
         tool(
+            "launch_clean_auth",
+            "Launch a stopped local profile cleanly without CDP, extensions, or JS injection (preferring system Google Chrome) for Google Account login; cookies persist in the profile directory.",
+            json!({
+                "profile_id": {"type": "string"},
+                "url": {"type": "string"}
+            }),
+            json!(["profile_id"]),
+            false,
+        ),
+        tool(
             "stop_profile",
             "Stop a running profile by UUID.",
             json!({

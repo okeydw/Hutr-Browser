@@ -417,19 +417,12 @@ impl Browser {
             if emulation.disable_webgl {
                 command.arg("--disable-webgl");
             }
-            let mut disabled_features = Vec::new();
             if let Some(flags) = &emulation.launch_flags {
                 for flag in flags {
-                    if let Some(features) = flag.strip_prefix("--disable-blink-features=").filter(|_| emulation.disable_webgpu) {
-                        disabled_features.extend(features.split(',').filter(|feature| !feature.is_empty()));
-                    } else {
+                    if !flag.starts_with("--disable-blink-features=") {
                         command.arg(flag);
                     }
                 }
-            }
-            if emulation.disable_webgpu {
-                disabled_features.push("WebGPU");
-                command.arg(format!("--disable-blink-features={}", disabled_features.join(",")));
             }
             if emulation.media_files().next().is_some() {
                 settings.validate()?;
@@ -443,8 +436,10 @@ impl Browser {
         if settings.virtual_media && !settings.emulation.as_ref().is_some_and(|e| e.media_files().next().is_some()) {
             command.arg("--use-fake-device-for-media-stream");
         }
+        let blink_features = collect_disabled_blink_features(settings.emulation.as_ref());
         command.arg(format!("--user-data-dir={}", directory.display()))
-            .args(["--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--no-startup-window", "--profile-directory=Default", "--disable-blink-features=AutomationControlled"])
+            .args(["--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--no-startup-window", "--profile-directory=Default"])
+            .arg(format!("--disable-blink-features={}", blink_features.join(",")))
             .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         if std::env::var("HUTR_CHROMIUM_DEBUG").as_deref() == Ok("1") {
             command.stderr(std::process::Stdio::inherit());
@@ -476,9 +471,6 @@ impl Browser {
         }
         if settings.privacy.as_ref().is_some_and(|p| p.disable_hardware_acceleration) {
             command.arg("--disable-gpu");
-        }
-        if settings.emulation.as_ref().is_some_and(|values| values.disable_webgl) {
-            command.arg("--disable-webgl");
         }
         if !extensions.is_empty() {
             let paths: Vec<_> = extensions.iter().map(|path| path.display().to_string()).collect();
@@ -545,15 +537,22 @@ impl Browser {
         if let Some(devices) = settings.emulation.as_ref().and_then(|values| values.bluetooth_devices.as_deref()) {
             configure_bluetooth(&self.cdp, devices).await.context("Не удалось настроить виртуальный Bluetooth")?;
         }
-        self.watch_tabs(settings.emulation.clone().unwrap_or_default());
-        let target = self.create_initial_tab().await
+        let needs_pre_attach = settings.emulation.as_ref().is_some_and(|e| {
+            e.needs_js_override()
+                || e.coordinates.is_some()
+                || e.color_scheme.is_some()
+                || e.reduced_motion
+                || e.forced_colors
+        });
+        self.watch_tabs(settings.emulation.clone().unwrap_or_default(), needs_pre_attach);
+        let target = self.create_initial_tab(needs_pre_attach).await
             .map_err(|cause| StartupTabError { page: None, cause })?;
         self.open_urls(settings.start_urls.clone().unwrap_or_default(), Some(&target)).await
     }
 
-    async fn create_initial_tab(&mut self) -> Result<String> {
+    async fn create_initial_tab(&mut self, wait_for_debugger: bool) -> Result<String> {
         self.cdp.call(None, "Target.setAutoAttach", json!({
-            "autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true,
+            "autoAttach":true,"waitForDebuggerOnStart":wait_for_debugger,"flatten":true,
             "filter":[{"type":"page"},{"exclude":true}]
         })).await?;
         let initial = self.cdp.call(None, "Target.createTarget", json!({"url":"about:blank"})).await?;
@@ -587,7 +586,7 @@ impl Browser {
         Ok(())
     }
 
-    fn watch_tabs(&self, emulation: Emulation) {
+    fn watch_tabs(&self, emulation: Emulation, wait_for_debugger: bool) {
         let viewer_tabs = self.viewer_tabs.clone();
         let mut receiver = self.cdp.events.subscribe();
         let cdp = self.cdp.clone();
@@ -655,14 +654,21 @@ impl Browser {
                                     failures.push(format!("Не удалось применить эмуляцию Chromium: {error}"));
                                 }
                             }
-                            let resume = cdp.call(Some(&session), "Runtime.runIfWaitingForDebugger", json!({}));
                             if is_page && cdp.dialogs.get().is_some() {
-                                let (enabled, _) = tokio::join!(biased; cdp.enable_driver_page(&session), resume);
-                                if enabled.is_err() {
+                                if wait_for_debugger {
+                                    let (enabled, _) = tokio::join!(
+                                        biased;
+                                        cdp.enable_driver_page(&session),
+                                        cdp.call(Some(&session), "Runtime.runIfWaitingForDebugger", json!({}))
+                                    );
+                                    if enabled.is_err() {
+                                        failures.push("Не удалось включить диалоги WebDriver для вкладки".into());
+                                    }
+                                } else if cdp.enable_driver_page(&session).await.is_err() {
                                     failures.push("Не удалось включить диалоги WebDriver для вкладки".into());
                                 }
-                            } else {
-                                let _ = resume.await;
+                            } else if wait_for_debugger {
+                                let _ = cdp.call(Some(&session), "Runtime.runIfWaitingForDebugger", json!({})).await;
                             }
                             (is_page.then_some(target), session, failures)
                         });
@@ -1444,7 +1450,6 @@ async fn attach_emulation(cdp: &Cdp, session: &str, script: &str, is_worker: boo
         "autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true,
         "filter":[{"type":"worker"},{"type":"iframe"},{"exclude":true}]
     })).await?;
-    let _ = cdp.call(Some(session), "Page.enable", json!({})).await;
     cdp.call(Some(session), "Page.addScriptToEvaluateOnNewDocument", json!({
         "source":script,"runImmediately":true
     })).await?;
@@ -1590,6 +1595,101 @@ fn pipe_channel(
         incoming.pending.lock().unwrap().clear();
     });
     cdp
+}
+
+pub(crate) fn collect_disabled_blink_features(emulation: Option<&Emulation>) -> Vec<String> {
+    let mut features = vec!["AutomationControlled".to_owned()];
+    let mut push_unique = |item: &str| {
+        let trimmed = item.trim();
+        if !trimmed.is_empty() && !features.iter().any(|existing| existing == trimmed) {
+            features.push(trimmed.to_owned());
+        }
+    };
+    if let Some(emulation) = emulation {
+        if let Some(flags) = &emulation.launch_flags {
+            for flag in flags {
+                if let Some(raw) = flag.strip_prefix("--disable-blink-features=") {
+                    for part in raw.split(',') {
+                        push_unique(part);
+                    }
+                }
+            }
+        }
+        if emulation.disable_webgpu {
+            push_unique("WebGPU");
+        }
+    }
+    features
+}
+
+pub(crate) fn clean_auth_command(
+    binary: &Path,
+    directory: &Path,
+    gateway: Option<std::net::SocketAddr>,
+    folders: Option<&Path>,
+    url: &str,
+) -> std::process::Command {
+    let mut command = std::process::Command::new(binary);
+    if let Some(root) = folders {
+        hutr_core::workspace::environment(&mut command, root);
+    }
+    command
+        .arg(format!("--user-data-dir={}", directory.display()))
+        .args(["--profile-directory=Default", "--no-first-run", "--no-default-browser-check"]);
+    if let Some(address) = gateway {
+        command
+            .arg(format!("--proxy-server=http://{address}"))
+            .args(["--proxy-bypass-list=<-loopback>", "--disable-quic"]);
+    }
+    command
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command
+}
+
+pub fn find_system_chrome() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        for variable in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+            if let Some(base) = std::env::var_os(variable) {
+                let path = PathBuf::from(base).join(r"Google\Chrome\Application\chrome.exe");
+                if path.is_absolute() && path.is_file() {
+                    return Some(path);
+                }
+            }
+        }
+        None
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let system_app = PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+        if system_app.is_file() {
+            return Some(system_app);
+        }
+        if let Some(home) = dirs::home_dir() {
+            let user_app = home.join("Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+            if user_app.is_file() {
+                return Some(user_app);
+            }
+        }
+        None
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        for path in [
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/local/bin/google-chrome",
+        ] {
+            let candidate = PathBuf::from(path);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
 }
 
 pub fn find_chromium() -> Result<PathBuf> {

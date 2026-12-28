@@ -241,7 +241,8 @@ impl Store {
             .optional()?;
         anyhow::ensure!(runtime.is_some(), "Профиль не найден");
         anyhow::ensure!(
-            runtime.as_deref() == Some("local") || (!value.shared_folders && value.managed.is_none()),
+            runtime.as_deref() == Some("local")
+                || (!value.shared_folders && value.managed.is_none() && !value.system_chrome),
             "Контейнер использует собственные папки и Chromium"
         );
         tx.execute(

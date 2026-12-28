@@ -763,6 +763,17 @@ impl Launcher {
                             badge_clicked = true;
                             ui.close_menu();
                         }
+                        if !open
+                            && !isolated
+                            && item["hasPassword"] != true
+                            && ui.neon_button("Чистый вход без CDP (Google)").clicked()
+                        {
+                            row_action = Some(Rpc::StartCleanAuth {
+                                id,
+                                url: Some("https://accounts.google.com/".into()),
+                            });
+                            ui.close_menu();
+                        }
                         if ui.neon_button("Куки профиля").clicked() {
                             self.cookies.focus_profile(id);
                             self.page = Page::Cookies;

@@ -53,7 +53,9 @@ pub fn generate_header_rules(emulation: &Emulation, engine_version: Option<&str>
     if let Some(lang) = emulation.language.as_deref().filter(|s| !s.is_empty()) {
         ops.push(json!({"header": "Accept-Language", "operation": "set", "value": lang}));
     }
-    ops.push(json!({"header": "X-Client-Data", "operation": "remove"}));
+    if os == BrowserOs::Ios || browser != TargetBrowser::Chrome {
+        ops.push(json!({"header": "X-Client-Data", "operation": "remove"}));
+    }
     if os == BrowserOs::Ios {
         for header in STRIPPED_CLIENT_HINTS {
             ops.push(json!({"header": header, "operation": "remove"}));

@@ -30,6 +30,7 @@ fn mcp_end_to_end_unique_tools_profiles_cookies_proxies() {
         assert!(names.insert(name.to_owned()), "Duplicate MCP tool: {name}");
     }
     assert!(names.contains("quick_create_profile"));
+    assert!(names.contains("launch_clean_auth"));
     assert!(names.contains("move_cursor"));
     assert!(names.contains("execute_browser_step"));
     assert!(names.contains("import_cookies"));

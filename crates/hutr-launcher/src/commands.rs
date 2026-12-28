@@ -179,6 +179,11 @@ pub enum Rpc {
         #[serde(default, deserialize_with = "requested_mode")]
         headless: Option<bool>,
     },
+    StartCleanAuth {
+        id: Uuid,
+        #[serde(default)]
+        url: Option<String>,
+    },
     StartBatch {
         ids: Vec<Uuid>,
         scenario: Option<Uuid>,
@@ -427,6 +432,7 @@ pub async fn dispatch(manager: Arc<Manager>, request: Rpc) -> Result<Value> {
         }
         Rpc::Start { id, headless: Some(headless) } => manager.start(id, headless).await,
         Rpc::Start { id, headless: None } => Ok(manager.start_default(id).await?),
+        Rpc::StartCleanAuth { id, url } => manager.start_clean_auth(id, url.as_deref()).await,
         Rpc::Stop { id } => manager.stop(id).await,
         Rpc::StopManual { target } => {
             use hutr_sdk::StopState;

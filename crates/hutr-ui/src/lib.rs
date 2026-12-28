@@ -325,6 +325,7 @@ impl Launcher {
             Rpc::SetProbes { .. } => Some("Адреса проверки обновлены"),
             Rpc::ImportProxies { .. } | Rpc::ImportTunnels { .. } | Rpc::ImportConnections { .. } => Some("Импорт завершён"),
             Rpc::StartSynchronizer { .. } => Some("Синхронизация запущена"),
+            Rpc::StartCleanAuth { .. } => Some("Открыт чистый браузер без CDP (после входа закройте окно)"),
             Rpc::StopSynchronizer => Some("Синхронизация остановлена"),
             Rpc::TileProfiles { .. } => Some("Окна выровнены плиткой"),
             Rpc::SyncNavigateAll { .. } => Some("Адрес синхронизирован"),

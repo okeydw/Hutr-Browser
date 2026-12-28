@@ -8,31 +8,29 @@
     );
     if (typeof globalThis.origin === 'string' && !/^(https?|null):?/.test(globalThis.origin) && !isDiag) return;
 
-    const kApplied = Symbol.for('hutr.fp.v2');
-    if (globalThis[kApplied]) return;
-    try {
-        Object.defineProperty(globalThis, kApplied, { value: true, enumerable: false, configurable: false });
-    } catch (_) {}
-
     const fnProto = Object.getPrototypeOf(function() {});
     const originalToString = fnProto.toString;
     const spoofedMethods = new WeakMap();
+    let toStringPatched = false;
 
     const nativeToString = function toString() {
         if (spoofedMethods.has(this)) return spoofedMethods.get(this);
         return originalToString.call(this);
     };
-    spoofedMethods.set(nativeToString, 'function toString() { [native code] }');
-    try {
-        Object.defineProperty(fnProto, 'toString', {
-            value: nativeToString,
-            writable: true,
-            configurable: true,
-        });
-    } catch (_) {}
 
     function mask(spoofed, name) {
         if (typeof spoofed === 'function') {
+            if (!toStringPatched) {
+                toStringPatched = true;
+                spoofedMethods.set(nativeToString, 'function toString() { [native code] }');
+                try {
+                    Object.defineProperty(fnProto, 'toString', {
+                        value: nativeToString,
+                        writable: true,
+                        configurable: true,
+                    });
+                } catch (_) {}
+            }
             spoofedMethods.set(spoofed, 'function ' + (name || spoofed.name || '') + '() { [native code] }');
         }
         return spoofed;
@@ -63,17 +61,45 @@
 
     const navProto = globalThis.Navigator ? globalThis.Navigator.prototype : null;
     const workerNavProto = globalThis.WorkerNavigator ? globalThis.WorkerNavigator.prototype : null;
-    const navTargets = [navProto, workerNavProto, globalThis.navigator].filter(Boolean);
+    const navTargets = [navProto, workerNavProto].filter(Boolean);
+    if (navTargets.length === 0 && globalThis.navigator) {
+        navTargets.push(globalThis.navigator);
+    }
+
+    function shouldOverride(prop, expected) {
+        if (!globalThis.navigator) return true;
+        try {
+            return globalThis.navigator[prop] !== expected;
+        } catch (_) {
+            return true;
+        }
+    }
 
     for (const target of navTargets) {
-        defineGetter(target, 'webdriver', false);
-        if (config.userAgent != null) defineGetter(target, 'userAgent', config.userAgent);
-        if (config.appVersion != null) defineGetter(target, 'appVersion', config.appVersion);
-        if (config.platform != null) defineGetter(target, 'platform', config.platform);
-        if (config.vendor != null && target !== workerNavProto) defineGetter(target, 'vendor', config.vendor);
-        if (config.productSub != null && target !== workerNavProto) defineGetter(target, 'productSub', config.productSub);
-        if (config.hardwareConcurrency != null) defineGetter(target, 'hardwareConcurrency', config.hardwareConcurrency);
-        if (config.maxTouchPoints != null && target !== workerNavProto) defineGetter(target, 'maxTouchPoints', config.maxTouchPoints);
+        if (!globalThis.navigator || globalThis.navigator.webdriver !== false) {
+            defineGetter(target, 'webdriver', false);
+        }
+        if (config.userAgent != null && shouldOverride('userAgent', config.userAgent)) {
+            defineGetter(target, 'userAgent', config.userAgent);
+        }
+        if (config.appVersion != null && shouldOverride('appVersion', config.appVersion)) {
+            defineGetter(target, 'appVersion', config.appVersion);
+        }
+        if (config.platform != null && shouldOverride('platform', config.platform)) {
+            defineGetter(target, 'platform', config.platform);
+        }
+        if (config.vendor != null && target !== workerNavProto && shouldOverride('vendor', config.vendor)) {
+            defineGetter(target, 'vendor', config.vendor);
+        }
+        if (config.productSub != null && target !== workerNavProto && shouldOverride('productSub', config.productSub)) {
+            defineGetter(target, 'productSub', config.productSub);
+        }
+        if (config.hardwareConcurrency != null && shouldOverride('hardwareConcurrency', config.hardwareConcurrency)) {
+            defineGetter(target, 'hardwareConcurrency', config.hardwareConcurrency);
+        }
+        if (config.maxTouchPoints != null && target !== workerNavProto && shouldOverride('maxTouchPoints', config.maxTouchPoints)) {
+            defineGetter(target, 'maxTouchPoints', config.maxTouchPoints);
+        }
         if (Array.isArray(config.languages) && config.languages.length > 0) {
             const frozenLangs = Object.freeze(config.languages.slice());
             defineGetter(target, 'language', frozenLangs[0]);
@@ -82,7 +108,7 @@
         if (config.removeDeviceMemory) {
             try { delete target.deviceMemory; } catch (_) {}
             try { Object.defineProperty(target, 'deviceMemory', { get: mask(function() { return undefined; }, 'get deviceMemory'), configurable: true }); } catch (_) {}
-        } else if (config.deviceMemory != null) {
+        } else if (config.deviceMemory != null && shouldOverride('deviceMemory', config.deviceMemory)) {
             defineGetter(target, 'deviceMemory', config.deviceMemory);
         }
         if (config.oscpu != null) {
@@ -112,33 +138,46 @@
         }
     } else if (config.uaData && typeof config.uaData === 'object') {
         const uad = config.uaData;
-        const fakeUaData = {
-            brands: Object.freeze(uad.brands.map(b => Object.freeze({ brand: b.brand, version: b.version }))),
-            mobile: !!uad.mobile,
-            platform: uad.platform,
-            getHighEntropyValues: mask(function getHighEntropyValues(hints) {
-                const res = {
-                    brands: fakeUaData.brands,
-                    mobile: fakeUaData.mobile,
-                    platform: fakeUaData.platform,
-                };
-                if (Array.isArray(hints)) {
-                    for (const h of hints) {
-                        if (h === 'architecture') res.architecture = uad.architecture;
-                        else if (h === 'bitness') res.bitness = uad.bitness;
-                        else if (h === 'fullVersionList') res.fullVersionList = uad.fullVersionList;
-                        else if (h === 'model') res.model = '';
-                        else if (h === 'platformVersion') res.platformVersion = uad.platformVersion;
-                        else if (h === 'uaFullVersion') res.uaFullVersion = uad.uaFullVersion;
-                        else if (h === 'wow64') res.wow64 = false;
+        const uaProto = globalThis.NavigatorUAData && globalThis.NavigatorUAData.prototype;
+        const fakeUaData = uaProto ? Object.create(uaProto) : {};
+        const brands = Object.freeze(uad.brands.map(b => Object.freeze({ brand: b.brand, version: b.version })));
+        defineGetter(fakeUaData, 'brands', brands);
+        defineGetter(fakeUaData, 'mobile', !!uad.mobile);
+        defineGetter(fakeUaData, 'platform', uad.platform);
+        try {
+            Object.defineProperty(fakeUaData, 'getHighEntropyValues', {
+                value: mask(function getHighEntropyValues(hints) {
+                    const res = {
+                        brands,
+                        mobile: !!uad.mobile,
+                        platform: uad.platform,
+                    };
+                    if (Array.isArray(hints)) {
+                        for (const h of hints) {
+                            if (h === 'architecture') res.architecture = uad.architecture;
+                            else if (h === 'bitness') res.bitness = uad.bitness;
+                            else if (h === 'fullVersionList') res.fullVersionList = uad.fullVersionList;
+                            else if (h === 'model') res.model = '';
+                            else if (h === 'platformVersion') res.platformVersion = uad.platformVersion;
+                            else if (h === 'uaFullVersion') res.uaFullVersion = uad.uaFullVersion;
+                            else if (h === 'wow64') res.wow64 = false;
+                        }
                     }
-                }
-                return Promise.resolve(res);
-            }, 'getHighEntropyValues'),
-            toJSON: mask(function toJSON() {
-                return { brands: fakeUaData.brands, mobile: fakeUaData.mobile, platform: fakeUaData.platform };
-            }, 'toJSON'),
-        };
+                    return Promise.resolve(res);
+                }, 'getHighEntropyValues'),
+                configurable: true,
+                writable: true,
+                enumerable: false,
+            });
+            Object.defineProperty(fakeUaData, 'toJSON', {
+                value: mask(function toJSON() {
+                    return { brands, mobile: !!uad.mobile, platform: uad.platform };
+                }, 'toJSON'),
+                configurable: true,
+                writable: true,
+                enumerable: false,
+            });
+        } catch (_) {}
         for (const target of navTargets) {
             defineGetter(target, 'userAgentData', fakeUaData);
         }
