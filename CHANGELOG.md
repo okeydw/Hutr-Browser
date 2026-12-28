@@ -1,5 +1,11 @@
 # История изменений Hutr Browser
 
+## v1.4.5
+
+- Устранены утечки JS-подмены для входа в Google-аккаунт: свойства `navigator` патчатся только на прототипах, убран глобальный символ `Symbol.for(...)`, `navigator.userAgentData` сохраняет прототип `NavigatorUAData`, а `Function.prototype.toString` маскируется лениво.
+- Для профилей Chrome (кроме iOS) сохраняется заголовок `X-Client-Data`, все флаги `--disable-blink-features` объединяются в один аргумент без дублей, а CDP-аттач не включает лишний `Page.enable` и `waitForDebuggerOnStart` без переопределений эмуляции.
+- Добавлен выбор системного Google Chrome в настройках движка профиля и режим «Чистый запуск без CDP (вход в Google)» в интерфейсе, RPC (`start_clean_auth`) и MCP (`launch_clean_auth`).
+
 ## v1.4.4
 
 - Исправлена паника Tokio (`Cannot start a runtime from within a runtime`) при вызове `move_cursor` и других RPC-инструментов через `hutr-browser --mcp` и `hutr-daemon --mcp`.
