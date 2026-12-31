@@ -47,16 +47,65 @@ jobs:
           cargo clippy --workspace --all-targets --locked
           cargo test --workspace --locked
       - name: Compile release
-        run: cargo build --locked --release --bin hutr-browser
+        run: cargo build --locked --release -p hutr-desktop -p hutr-mcp -p hutr-daemon
       - name: macOS package
         run: |
           mkdir -p dist
-          bash scripts/package_macos.sh
+          SKIP_BUILD=1 bash scripts/package_macos.sh
           cp LICENSE "dist/Hutr.app/Contents/Resources/LICENSE"
           cp packaging/components.txt "dist/Hutr.app/Contents/Resources/components.txt"
+          codesign --force --deep --sign - "dist/Hutr.app"
+          codesign --verify --deep --strict "dist/Hutr.app"
+          python3 - "dist/Hutr.app/Contents/MacOS/hutr-browser" "$VERSION" <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          import tempfile
+
+          binary, version = sys.argv[1], sys.argv[2]
+          with tempfile.TemporaryDirectory() as data_dir:
+              env = dict(os.environ, HUTR_DATA_DIR=data_dir)
+              proc = subprocess.Popen(
+                  [binary, "--mcp"],
+                  stdin=subprocess.PIPE,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  text=True,
+                  env=env,
+              )
+              proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n")
+              proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "runtime_status", "arguments": {}}}) + "\n")
+              proc.stdin.flush()
+              init = json.loads(proc.stdout.readline())
+              status = json.loads(proc.stdout.readline())
+              proc.stdin.close()
+              code = proc.wait(timeout=15)
+              assert code == 0, f"unexpected exit {code}: {proc.stderr.read()}"
+              assert init["result"]["serverInfo"]["version"] == version
+              payload = json.loads(status["result"]["content"][0]["text"])
+              assert payload["version"] == version
+              print("macOS MCP smoke ok:", payload)
+          PY
+          "dist/Hutr.app/Contents/MacOS/hutr-daemon" --version
           tar -C dist -czf "dist/Hutr-Full-${VERSION}-macos-arm64.tar.gz" Hutr.app
-          hdiutil create -volname "Hutr Browser" -srcfolder dist/Hutr.app -ov -format UDZO "dist/Hutr-Full-${VERSION}-macos-arm64.dmg"
-          rm -rf dist/Hutr.app
+          rm -rf dist/dmg-stage
+          mkdir -p dist/dmg-stage
+          cp -a dist/Hutr.app dist/dmg-stage/Hutr.app
+          ln -s /Applications dist/dmg-stage/Applications
+          cat > dist/dmg-stage/Install-README.txt <<README
+          Hutr Browser ${VERSION} for macOS (Apple Silicon)
+
+          1. Drag Hutr.app into Applications.
+          2. First launch: if macOS Gatekeeper blocks an unnotarized build, run:
+             xattr -cr /Applications/Hutr.app
+          3. Hutr automatically uses Chromium or Google Chrome from /Applications.
+             You can also set HUTR_CHROMIUM to a custom Chromium binary path.
+          4. Startup and crash logs:
+             ~/Library/Logs/Hutr Browser/hutr.log
+          README
+          hdiutil create -volname "Hutr Browser ${VERSION}" -srcfolder dist/dmg-stage -ov -format UDZO "dist/Hutr-Full-${VERSION}-macos-arm64.dmg"
+          rm -rf dist/dmg-stage dist/Hutr.app
       - name: Checksums
         run: |
           cd dist

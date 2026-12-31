@@ -35,7 +35,7 @@ fn block(name: &str, text: bool, value: &[u8], children: &[Vec<u8>]) -> Vec<u8> 
     out
 }
 
-fn version() -> Vec<u8> {
+fn version(description: &str, original_filename: &str) -> Vec<u8> {
     let ver = env!("CARGO_PKG_VERSION");
     let parts: Vec<u32> = ver
         .split('.')
@@ -49,9 +49,9 @@ fn version() -> Vec<u8> {
         .collect();
     let mut fields = Vec::new();
     for (name, value) in [
-        ("FileDescription", "Hutr"),
-        ("ProductName", "Hutr"),
-        ("OriginalFilename", "hutr-browser.exe"),
+        ("FileDescription", description),
+        ("ProductName", "Hutr Browser"),
+        ("OriginalFilename", original_filename),
         ("InternalName", "Hutr"),
         ("FileVersion", ver),
         ("ProductVersion", ver),
@@ -115,7 +115,12 @@ fn main() {
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut res = Vec::new();
     resource(&mut res, 0, 0, &[]);
+    let mut setup_res = Vec::new();
+    resource(&mut setup_res, 0, 0, &[]);
     let mut group = vec![0, 0, 1, 0, 4, 0];
+    let mut ico = vec![0, 0, 1, 0, 4, 0];
+    let mut ico_images = Vec::new();
+    let mut ico_offset = 6u32 + 4 * 16;
     for (id, size) in [16u32, 32, 48, 128].into_iter().enumerate() {
         let mut pixels = Vec::new();
         for y in 0..size {
@@ -156,18 +161,34 @@ fn main() {
             fs::write(dir.join("icon.rgba"), &pixels).unwrap();
         }
         resource(&mut res, 3, id as u16 + 1, &data);
+        resource(&mut setup_res, 3, id as u16 + 1, &data);
         group.extend([size as u8, size as u8, 0, 0, 1, 0, 32, 0]);
         group.extend((data.len() as u32).to_le_bytes());
         words(&mut group, &[id as u16 + 1]);
+        ico.extend([size as u8, size as u8, 0, 0, 1, 0, 32, 0]);
+        ico.extend((data.len() as u32).to_le_bytes());
+        ico.extend(ico_offset.to_le_bytes());
+        ico_offset += data.len() as u32;
+        ico_images.push(data);
     }
+    for data in ico_images {
+        ico.extend(data);
+    }
+    fs::write(dir.join("hutr.ico"), &ico).unwrap();
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
     {
         resource(&mut res, 14, 1, &group);
         resource(&mut res, 10, 2, include_bytes!("../../packaging/components.txt"));
-        resource(&mut res, 16, 1, &version());
+        resource(&mut res, 16, 1, &version("Hutr Browser", "hutr-browser.exe"));
         let path = dir.join("hutr.res");
         fs::write(&path, res).unwrap();
         println!("cargo:rustc-link-arg-bin=hutr-browser={}", path.display());
+
+        resource(&mut setup_res, 14, 1, &group);
+        resource(&mut setup_res, 16, 1, &version("Hutr Browser Setup", "Hutr-Full-Setup.exe"));
+        let setup_path = dir.join("hutr-setup.res");
+        fs::write(&setup_path, setup_res).unwrap();
+        println!("cargo:rustc-link-arg-example=hutr-setup={}", setup_path.display());
     }
 }

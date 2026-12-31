@@ -1720,6 +1720,10 @@ pub fn find_chromium() -> Result<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
+        if let Some(dir) = std::env::current_exe()?.parent() {
+            let bundled = dir.join("../Resources/chromium/Chromium.app/Contents/MacOS/Chromium");
+            if bundled.is_file() { return Ok(bundled); }
+        }
         if let Some(home) = dirs::home_dir() {
             let user_chromium = home.join("Applications/Chromium.app/Contents/MacOS/Chromium");
             if user_chromium.is_file() { return Ok(user_chromium); }
@@ -1728,10 +1732,12 @@ pub fn find_chromium() -> Result<PathBuf> {
             "/Applications/Chromium.app/Contents/MacOS/Chromium",
             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
             "/Applications/Ungoogled Chromium.app/Contents/MacOS/Chromium",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
         ] {
             if Path::new(path).is_file() { return Ok(PathBuf::from(path)); }
         }
-        bail!("Chromium не найден. Установите Chromium в /Applications или задайте путь в HUTR_CHROMIUM");
+        bail!("Chromium не найден. Установите Chromium или Google Chrome в /Applications или задайте путь в HUTR_CHROMIUM");
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {

@@ -18,6 +18,8 @@ fn full_by_default_and_independent_entry_points() {
     assert_eq!(parse(true, &[]).unwrap(), Mode::Service);
     assert!(parse(false, &["--no-api", "--serve-only"]).is_err());
     assert!(parse(true, &["--no-api"]).is_err());
+    assert_eq!(parse(false, &["-psn_0_123456"]).unwrap(), Mode::Full);
+    assert_eq!(parse(false, &["-psn_0_99999", "--no-api"]).unwrap(), Mode::Window);
 }
 
 #[test]

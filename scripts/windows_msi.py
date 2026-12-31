@@ -5,9 +5,11 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import uuid
+import zlib
 
 
 UPGRADE = uuid.UUID("cb6f16e8-1fd5-49a0-b366-d7ba19300594")
@@ -90,6 +92,48 @@ def cabinet(work, files):
     return cab
 
 
+def render_png(size):
+    rows = bytearray()
+    for y in range(size):
+        rows.append(0)
+        for x in range(size):
+            cov = 0
+            for sy in range(4):
+                for sx in range(4):
+                    v = (y * 4 + sy) * 8.0 / size
+                    u = (x * 4 + sx) * 8.0 / size - (29.0 - v) * 0.2
+                    if 3.0 <= v < 29.0 and (
+                        (1.5 <= u < 8.5)
+                        or (18.5 <= u < 25.5)
+                        or (8.5 <= u < 18.5 and 13.0 <= v < 19.0)
+                    ):
+                        cov += 1
+            r = 222 - (y * 92 // size)
+            g = 169 - (y * 88 // size)
+            b = 255 - (y * 10 // size)
+            a = cov * 255 // 16
+            rows.extend((r, g, b, a))
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b"")
+
+
+def write_icon(path):
+    sizes = (16, 32, 48, 128)
+    images = [render_png(s) for s in sizes]
+    header = bytearray(struct.pack("<HHH", 0, 1, len(sizes)))
+    offset = 6 + len(sizes) * 16
+    for size, img in zip(sizes, images):
+        dim = 0 if size >= 256 else size
+        header.extend(struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(img), offset))
+        offset += len(img)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes(header) + b"".join(images))
+
+
 def write_package(bundle, work, dest, version):
     msi = ct.WinDLL("msi.dll", winmode=0x800)
     version = version.removeprefix("v")
@@ -101,7 +145,8 @@ def write_package(bundle, work, dest, version):
     if {p.name for p in bundle.iterdir()} != expected:
         raise ValueError("Unexpected contents in Windows stage")
     dirs = [("TARGETDIR","","SourceDir"),("LocalAppDataFolder","TARGETDIR","."),
-            ("ProgramMenuFolder","TARGETDIR","."),("Programs","LocalAppDataFolder","Programs"),
+            ("ProgramMenuFolder","TARGETDIR","."),("DesktopFolder","TARGETDIR","."),
+            ("Programs","LocalAppDataFolder","Programs"),
             ("INSTALLDIR","Programs","HutrFull|Hutr Browser Full")]
     ids = {bundle:"INSTALLDIR"}
     components, files, inputs = [],[],[]
@@ -124,6 +169,8 @@ def write_package(bundle, work, dest, version):
         if source == bundle / "hutr-browser.exe":
             app_key = key
     cab = cabinet(work,inputs)
+    icon_name = "HutrIcon.ico"
+    write_icon(work / "Icon" / icon_name)
     db = ct.c_uint()
     checked(msi.MsiOpenDatabaseW,str(dest),ct.c_void_p(3),ct.byref(db))
     try:
@@ -132,11 +179,16 @@ def write_package(bundle, work, dest, version):
         add("Property","Property:s72 Value:l0","Property",[
             ("ProductName","Hutr Browser Full"),("Manufacturer","Hutr"),("ProductLanguage","1033"),
             ("ProductVersion",version),("ProductCode",guid(uuid.uuid4())),("UpgradeCode",guid(UPGRADE)),
-            ("SecureCustomProperties","OLDHUTR;NEWERHUTR"),("ARPNOMODIFY","1"),("REBOOT","ReallySuppress")])
+            ("SecureCustomProperties","OLDHUTR;NEWERHUTR;INSTALLDIR;DESKTOP_SHORTCUT"),
+            ("ARPNOMODIFY","1"),("REBOOT","ReallySuppress"),
+            ("ARPPRODUCTICON",icon_name),
+            ("ARPURLINFOABOUT","https://github.com/okeydw/Hutr-Browser")])
+        add("Icon","Name:s72 Data:v0","Name",[(icon_name,icon_name)])
         add("Directory","Directory:s72 Directory_Parent:S72 DefaultDir:l255","Directory",dirs)
         add("Feature","Feature:s38 Feature_Parent:S38 Title:L64 Description:L255 Display:I2 Level:i2 Directory_:S72 Attributes:i2",
             "Feature",[("Full","","Hutr Browser Full","","1",1,"INSTALLDIR",0)])
         components.append(("Shortcut",identifier("shortcut"),"INSTALLDIR",260,"","InstallPath"))
+        components.append(("DesktopShortcut",identifier("desktop-shortcut"),"INSTALLDIR",260,'DESKTOP_SHORTCUT="1"',"DesktopShortcutKey"))
         add("Component","Component:s72 ComponentId:S38 Directory_:s72 Attributes:i2 Condition:S255 KeyPath:S72",
             "Component",components)
         add("FeatureComponents","Feature_:s38 Component_:s72","Feature_ Component_",[("Full",row[0]) for row in components])
@@ -145,11 +197,18 @@ def write_package(bundle, work, dest, version):
         add("Media","DiskId:i2 LastSequence:i2 DiskPrompt:L64 Cabinet:S255 VolumeLabel:S32 Source:S72",
             "DiskId",[(1,len(files),"","#"+cab.name,"","")])
         add("Registry","Registry:s72 Root:i2 Key:l255 Name:L255 Value:L0 Component_:s72",
-            "Registry",[("InstallPath",1,r"Software\Hutr\Full","InstallDir","[INSTALLDIR]","Shortcut")])
+            "Registry",[
+                ("InstallPath",1,r"Software\Hutr\Full","InstallDir","[INSTALLDIR]","Shortcut"),
+                ("DesktopShortcutKey",1,r"Software\Hutr\Full","DesktopShortcut","1","DesktopShortcut"),
+            ])
         add("Shortcut","Shortcut:s72 Directory_:s72 Name:l128 Component_:s72 Target:s72 Arguments:S255 Description:L255 "
             "Hotkey:I2 Icon_:S72 IconIndex:I2 ShowCmd:I2 WkDir:S72","Shortcut",
-            [("Hutr","ProgramMenuFolder","HutrFull|Hutr Browser Full","Shortcut","[#"+app_key+"]","","Hutr Browser Full",
-              "","","",1,"INSTALLDIR")])
+            [
+                ("Hutr","ProgramMenuFolder","HutrFull|Hutr Browser Full","Shortcut","[#"+app_key+"]","","Hutr Browser Full",
+                 "",icon_name,0,1,"INSTALLDIR"),
+                ("HutrDesktop","DesktopFolder","HutrDesk|Hutr Browser","DesktopShortcut","[#"+app_key+"]","","Hutr Browser Full",
+                 "",icon_name,0,1,"INSTALLDIR"),
+            ])
         add("Upgrade","UpgradeCode:s38 VersionMin:S20 VersionMax:S20 Language:S255 Attributes:i4 Remove:S255 ActionProperty:s72",
             "UpgradeCode VersionMin VersionMax Language Attributes",
             [(guid(UPGRADE),"",version,"",512,"","OLDHUTR"),(guid(UPGRADE),version,"","",2,"","NEWERHUTR")])

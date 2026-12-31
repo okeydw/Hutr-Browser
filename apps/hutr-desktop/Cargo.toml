@@ -24,6 +24,7 @@ hutr-ui.workspace = true
 tokio.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+eframe.workspace = true
 ring.workspace = true
 windows-sys.workspace = true
 

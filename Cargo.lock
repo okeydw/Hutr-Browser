@@ -1803,6 +1803,7 @@ version = "1.4.5"
 dependencies = [
  "anyhow",
  "dirs",
+ "eframe",
  "hutr-core",
  "hutr-launcher",
  "hutr-mcp",
