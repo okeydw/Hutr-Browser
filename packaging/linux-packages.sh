@@ -25,13 +25,16 @@ installed=$(XDG_DATA_HOME="$work/installed" "$run" --install-only)
 test "$("$installed/hutr-browser" --engine-path)" = "$installed/chromium/chrome"
 "$installed/chromium/chrome" --version
 icon=$(find target/release/build -path '*/out/hutr-128.png' -print -quit)
+icon256=$(find target/release/build -path '*/out/hutr-256.png' -print -quit)
 test -s "$icon"
+test -s "$icon256"
 id=io.github.okeydw.Hutr
 root="$work/root"
 mkdir -p "$root/opt" "$root/usr/bin"
 cp -a "$stage" "$root/opt/hutr-browser"
 ln -s ../../opt/hutr-browser/hutr-browser "$root/usr/bin/hutr-browser"
 install -Dm644 "$icon" "$root/usr/share/icons/hicolor/128x128/apps/$id.png"
+install -Dm644 "$icon256" "$root/usr/share/icons/hicolor/256x256/apps/$id.png"
 desktop="$root/usr/share/applications/$id.desktop"
 mkdir -p "$(dirname "$desktop")"
 cat > "$desktop" <<EOF
@@ -79,6 +82,7 @@ cp -a "$root/opt" "$root/usr" "%{buildroot}/"
 /usr/bin/hutr-browser
 /usr/share/applications/$id.desktop
 /usr/share/icons/hicolor/128x128/apps/$id.png
+/usr/share/icons/hicolor/256x256/apps/$id.png
 EOF
 rpmbuild -bb --define "_topdir $work/rpm" --define "_binary_payload w4.gzdio" "$work/hutr.spec"
 rpm -K "$work/rpm/RPMS/$arch/"*.rpm

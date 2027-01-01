@@ -96,23 +96,57 @@ def render_png(size):
     rows = bytearray()
     for y in range(size):
         rows.append(0)
+        hr = 222 - (y * 92 // size)
+        hg = 169 - (y * 88 // size)
+        hb = 255 - (y * 10 // size)
         for x in range(size):
-            cov = 0
+            sr = 0.0
+            sg = 0.0
+            sb = 0.0
+            sa = 0
             for sy in range(4):
+                py = (y * 4 + sy + 0.5) * 8.0 / size
+                qy = abs(py - 16.0) - 8.5
+                oy = qy if qy > 0.0 else 0.0
                 for sx in range(4):
-                    v = (y * 4 + sy) * 8.0 / size
-                    u = (x * 4 + sx) * 8.0 / size - (29.0 - v) * 0.2
-                    if 3.0 <= v < 29.0 and (
-                        (1.5 <= u < 8.5)
-                        or (18.5 <= u < 25.5)
-                        or (8.5 <= u < 18.5 and 13.0 <= v < 19.0)
-                    ):
-                        cov += 1
-            r = 222 - (y * 92 // size)
-            g = 169 - (y * 88 // size)
-            b = 255 - (y * 10 // size)
-            a = cov * 255 // 16
-            rows.extend((r, g, b, a))
+                    px = (x * 4 + sx + 0.5) * 8.0 / size
+                    qx = abs(px - 16.0) - 8.5
+                    ox = qx if qx > 0.0 else 0.0
+                    inside_max = qx if qx > qy else qy
+                    dist = (ox * ox + oy * oy) ** 0.5 + (inside_max if inside_max < 0.0 else 0.0) - 6.5
+                    if dist <= 0.0:
+                        v = (py - 16.0) / 0.72 + 16.0
+                        u = (px - 16.0) / 0.72 + 13.5 - (16.0 - v) * 0.2
+                        if 3.0 <= v < 29.0 and (
+                            (1.5 <= u < 8.5)
+                            or (18.5 <= u < 25.5)
+                            or (8.5 <= u < 18.5 and 13.0 <= v < 19.0)
+                        ):
+                            sr += hr
+                            sg += hg
+                            sb += hb
+                        elif dist > -1.0:
+                            sr += 76.0
+                            sg += 59.0
+                            sb += 120.0
+                        else:
+                            t = (py - 1.0) / 30.0
+                            if t < 0.0:
+                                t = 0.0
+                            elif t > 1.0:
+                                t = 1.0
+                            sr += 15.0 + 11.0 * t
+                            sg += 20.0 + 14.0 * t
+                            sb += 32.0 + 22.0 * t
+                        sa += 1
+            if sa > 0:
+                r = min(255, max(0, round(sr / sa)))
+                g = min(255, max(0, round(sg / sa)))
+                b = min(255, max(0, round(sb / sa)))
+                a = min(255, (sa * 255 + 8) // 16)
+                rows.extend((r, g, b, a))
+            else:
+                rows.extend((0, 0, 0, 0))
 
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
@@ -122,7 +156,7 @@ def render_png(size):
 
 
 def write_icon(path):
-    sizes = (16, 32, 48, 128)
+    sizes = (16, 32, 48, 128, 256)
     images = [render_png(s) for s in sizes]
     header = bytearray(struct.pack("<HHH", 0, 1, len(sizes)))
     offset = 6 + len(sizes) * 16

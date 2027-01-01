@@ -271,15 +271,20 @@ def build_installer(platform, source, output, version):
     target = installer_path(platform, output)
     bundle = source / BUNDLE
     if platform == "windows-x86_64":
+        import windows_msi
         program_files = os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")
         compiler = shutil.which("ISCC") or str(Path(program_files) / "Inno Setup 6" / "ISCC.exe")
-        subprocess.run([
-            compiler,
-            f"/DReleaseVersion={version[1:]}",
-            f"/DRuntimeDir={bundle.resolve()}",
-            f"/DPackageOutput={output.resolve()}",
-            str(ROOT / "packaging" / "windows.iss"),
-        ], check=True)
+        with tempfile.TemporaryDirectory(prefix="inno-icon-", dir=output) as temp:
+            icon_path = Path(temp) / "HutrIcon.ico"
+            windows_msi.write_icon(icon_path)
+            subprocess.run([
+                compiler,
+                f"/DReleaseVersion={version[1:]}",
+                f"/DRuntimeDir={bundle.resolve()}",
+                f"/DPackageOutput={output.resolve()}",
+                f"/DSetupIcon={icon_path.resolve()}",
+                str(ROOT / "packaging" / "windows.iss"),
+            ], check=True)
     else:
         launch = (ROOT / "packaging" / "linux.run.sh").read_text(encoding="utf-8")
         with target.open("wb") as binary:

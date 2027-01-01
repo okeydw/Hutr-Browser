@@ -117,34 +117,71 @@ fn main() {
     resource(&mut res, 0, 0, &[]);
     let mut setup_res = Vec::new();
     resource(&mut setup_res, 0, 0, &[]);
-    let mut group = vec![0, 0, 1, 0, 4, 0];
-    let mut ico = vec![0, 0, 1, 0, 4, 0];
+    let sizes = [16u32, 32, 48, 128, 256];
+    let count = sizes.len() as u16;
+    let mut group = vec![0, 0, 1, 0, count as u8, (count >> 8) as u8];
+    let mut ico = vec![0, 0, 1, 0, count as u8, (count >> 8) as u8];
     let mut ico_images = Vec::new();
-    let mut ico_offset = 6u32 + 4 * 16;
-    for (id, size) in [16u32, 32, 48, 128].into_iter().enumerate() {
-        let mut pixels = Vec::new();
+    let mut ico_offset = 6u32 + sizes.len() as u32 * 16;
+    for (id, size) in sizes.into_iter().enumerate() {
+        let mut pixels = Vec::with_capacity((size * size * 4) as usize);
+        let gr = 222i32;
+        let gg = 169i32;
+        let gb = 255i32;
         for y in 0..size {
+            let hr = (gr - (y as i32 * 92 / size as i32)) as f32;
+            let hg = (gg - (y as i32 * 88 / size as i32)) as f32;
+            let hb = (gb - (y as i32 * 10 / size as i32)) as f32;
             for x in 0..size {
-                let mut coverage = 0;
+                let mut sr = 0f32;
+                let mut sg = 0f32;
+                let mut sb = 0f32;
+                let mut sa = 0u32;
                 for sy in 0..4 {
                     for sx in 0..4 {
-                        let v = (y * 4 + sy) as f32 * 8. / size as f32;
-                        let u = (x * 4 + sx) as f32 * 8. / size as f32 - (29. - v) * 0.2;
-                        if (3.0..29.).contains(&v)
-                            && ((1.5..8.5).contains(&u)
-                                || (18.5..25.5).contains(&u)
-                                || ((8.5..18.5).contains(&u) && (13.0..19.).contains(&v)))
-                        {
-                            coverage += 1;
+                        let py = ((y * 4 + sy) as f32 + 0.5) * 8.0 / size as f32;
+                        let px = ((x * 4 + sx) as f32 + 0.5) * 8.0 / size as f32;
+                        let qx = (px - 16.0).abs() - 8.5;
+                        let qy = (py - 16.0).abs() - 8.5;
+                        let ox = qx.max(0.0);
+                        let oy = qy.max(0.0);
+                        let dist = (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - 6.5;
+                        if dist <= 0.0 {
+                            let v = (py - 16.0) / 0.72 + 16.0;
+                            let u = (px - 16.0) / 0.72 + 13.5 - (16.0 - v) * 0.2;
+                            let in_h = (3.0..29.0).contains(&v)
+                                && ((1.5..8.5).contains(&u)
+                                    || (18.5..25.5).contains(&u)
+                                    || ((8.5..18.5).contains(&u) && (13.0..19.0).contains(&v)));
+                            if in_h {
+                                sr += hr;
+                                sg += hg;
+                                sb += hb;
+                            } else if dist > -1.0 {
+                                sr += 76.0;
+                                sg += 59.0;
+                                sb += 120.0;
+                            } else {
+                                let t = ((py - 1.0) / 30.0).clamp(0.0, 1.0);
+                                sr += 15.0 + 11.0 * t;
+                                sg += 20.0 + 14.0 * t;
+                                sb += 32.0 + 22.0 * t;
+                            }
+                            sa += 1;
                         }
                     }
                 }
-                pixels.extend([
-                    222 - (y * 92 / size) as u8,
-                    169 - (y * 88 / size) as u8,
-                    255 - (y * 10 / size) as u8,
-                    (coverage * 255 / 16) as u8,
-                ]);
+                if sa > 0 {
+                    let denom = sa as f32;
+                    pixels.extend([
+                        (sr / denom).round().clamp(0.0, 255.0) as u8,
+                        (sg / denom).round().clamp(0.0, 255.0) as u8,
+                        (sb / denom).round().clamp(0.0, 255.0) as u8,
+                        ((sa * 255 + 8) / 16).min(255) as u8,
+                    ]);
+                } else {
+                    pixels.extend([0, 0, 0, 0]);
+                }
             }
         }
         let mut data = Vec::new();
@@ -162,10 +199,11 @@ fn main() {
         }
         resource(&mut res, 3, id as u16 + 1, &data);
         resource(&mut setup_res, 3, id as u16 + 1, &data);
-        group.extend([size as u8, size as u8, 0, 0, 1, 0, 32, 0]);
+        let dim = if size >= 256 { 0u8 } else { size as u8 };
+        group.extend([dim, dim, 0, 0, 1, 0, 32, 0]);
         group.extend((data.len() as u32).to_le_bytes());
         words(&mut group, &[id as u16 + 1]);
-        ico.extend([size as u8, size as u8, 0, 0, 1, 0, 32, 0]);
+        ico.extend([dim, dim, 0, 0, 1, 0, 32, 0]);
         ico.extend((data.len() as u32).to_le_bytes());
         ico.extend(ico_offset.to_le_bytes());
         ico_offset += data.len() as u32;
@@ -189,6 +227,6 @@ fn main() {
         resource(&mut setup_res, 16, 1, &version("Hutr Browser Setup", "Hutr-Full-Setup.exe"));
         let setup_path = dir.join("hutr-setup.res");
         fs::write(&setup_path, setup_res).unwrap();
-        println!("cargo:rustc-link-arg-example=hutr-setup={}", setup_path.display());
+        println!("cargo:rustc-link-arg-examples={}", setup_path.display());
     }
 }

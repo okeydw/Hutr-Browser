@@ -7,6 +7,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
+SetupIconFile={#SetupIcon}
 UninstallDisplayIcon={app}\hutr-browser.exe
 OutputDir={#PackageOutput}
 OutputBaseFilename=hutr-browser-windows-x86_64

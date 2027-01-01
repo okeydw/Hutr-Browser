@@ -104,6 +104,8 @@ jobs:
           4. Startup and crash logs:
              ~/Library/Logs/Hutr Browser/hutr.log
           README
+          cp dist/Hutr.app/Contents/Resources/AppIcon.icns dist/dmg-stage/.VolumeIcon.icns
+          command -v SetFile >/dev/null 2>&1 && SetFile -a C dist/dmg-stage || true
           hdiutil create -volname "Hutr Browser ${VERSION}" -srcfolder dist/dmg-stage -ov -format UDZO "dist/Hutr-Full-${VERSION}-macos-arm64.dmg"
           rm -rf dist/dmg-stage dist/Hutr.app
       - name: Checksums
