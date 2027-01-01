@@ -1,5 +1,10 @@
 # История изменений Hutr Browser
 
+## v1.4.8
+
+- Добавлена вкладка **Настройки → О программе** с диагностикой (версия, тип сборки и установщика, подробная версия ОС, CPU/ОЗУ/диски, движки Chromium и системный Google Chrome, размеры хранилища, `hutr.log` / `hutr-setup.log` с маскировкой секретов) и кнопками «Скопировать диагностику» / «Сохранить отчёт…».
+- Вкладка **Настройки → Хранилище** дополнена выборочным выбором путей для основного каталога данных и 7 категорий (`profiles`, `workspaces`, `engines`, `media`, `screenshots`, `extensions`, `vault`) с безопасным переносом (проверка места, прогресс, `VACUUM INTO`-бэкап SQLite, опциональное удаление старых файлов и сброс по умолчанию).
+
 ## v1.4.7
 
 - Исправлено падение вкладок (`Crashpad_NotConnectedToHandler` / CDP `errorCode: -36861`) в Chromium 156 на сайтах с `blob:` Web Worker'ами (включая Cloudflare Turnstile): в `fingerprint.js` проверка `globalThis.location` для `diagnostics.html` теперь пропускается внутри `WorkerGlobalScope`.
