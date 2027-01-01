@@ -1,5 +1,11 @@
 # История изменений Hutr Browser
 
+## v1.4.7
+
+- Исправлено падение вкладок (`Crashpad_NotConnectedToHandler` / CDP `errorCode: -36861`) в Chromium 156 на сайтах с `blob:` Web Worker'ами (включая Cloudflare Turnstile): в `fingerprint.js` проверка `globalThis.location` для `diagnostics.html` теперь пропускается внутри `WorkerGlobalScope`.
+- Добавлен модульный тест `fingerprint_script_guards_location_in_workers` для защиты от регрессий.
+- Обновлён переносимый скил `docs/hutr-browser-skill/SKILL.md` под возможности и диагностику `v1.4.6`+.
+
 ## v1.4.6
 
 - Исправлен тихий краш при запуске `Hutr.app` на macOS (фильтрация флага `-psn_*` от Finder/LaunchServices), добавлена запись логов запуска/паник (`~/Library/Logs/Hutr Browser/hutr.log`, `%LOCALAPPDATA%\hutr-browser\hutr.log`) и нативное окно ошибок на macOS.

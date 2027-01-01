@@ -1,6 +1,6 @@
 {
   "name": "hutr-sdk",
-  "version": "1.4.6",
+  "version": "1.4.7",
   "description": "Zero-dependency JavaScript/TypeScript SDK for Hutr Browser and hutr-daemon",
   "type": "module",
   "exports": "./index.mjs",
