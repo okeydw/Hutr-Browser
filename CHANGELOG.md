@@ -1,5 +1,11 @@
 # История изменений Hutr Browser
 
+## v1.4.6
+
+- Исправлен тихий краш при запуске `Hutr.app` на macOS (фильтрация флага `-psn_*` от Finder/LaunchServices), добавлена запись логов запуска/паник (`~/Library/Logs/Hutr Browser/hutr.log`, `%LOCALAPPDATA%\hutr-browser\hutr.log`) и нативное окно ошибок на macOS.
+- Улучшена сборка macOS: добавлены `hutr-daemon`, Retina-иконка `AppIcon.icns`, расширенный `Info.plist`, обязательная ad-hoc подпись `codesign`, smoke-тест `.app` и `.dmg` с ярлыком `Applications` и инструкцией.
+- Полностью переработан установщик Windows (`Hutr-Full-Setup.exe` + MSI): современный тёмный GUI с выбором папки установки, ярлыком на рабочем столе, проверкой запущенного `hutr-browser.exe`, прогресс-баром SHA-256, логом `%TEMP%\hutr-setup.log`, флагом `--silent` и фирменными иконками.
+
 ## v1.4.5
 
 - Устранены утечки JS-подмены для входа в Google-аккаунт: свойства `navigator` патчатся только на прототипах, убран глобальный символ `Symbol.for(...)`, `navigator.userAgentData` сохраняет прототип `NavigatorUAData`, а `Function.prototype.toString` маскируется лениво.

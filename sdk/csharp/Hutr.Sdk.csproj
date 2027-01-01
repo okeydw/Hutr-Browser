@@ -3,7 +3,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.4.5</Version>
+    <Version>1.4.6</Version>
     <PackageId>Hutr.Sdk</PackageId>
     <Description>Zero-dependency .NET SDK for Hutr Browser and hutr-daemon</Description>
   </PropertyGroup>
