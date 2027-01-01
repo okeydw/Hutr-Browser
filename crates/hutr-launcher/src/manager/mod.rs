@@ -180,7 +180,8 @@ impl Manager {
     }
 
     pub fn open_with_launcher(data: PathBuf, chromium: impl Into<Chromium>, headless: bool, capacity: usize, launcher_enabled: bool) -> Result<Arc<Self>> {
-        std::fs::create_dir_all(data.join("media"))?;
+        let dirs = hutr_core::paths::AppDirs::load(&data);
+        std::fs::create_dir_all(dirs.media_dir())?;
         let (events, _) = broadcast::channel(256);
         let store = Store::open(&data.join("hutr.db"))?;
         let journal = Journal::new();
@@ -236,6 +237,30 @@ impl Manager {
 
     pub fn available_slots(&self) -> usize {
         self.slots.available_permits()
+    }
+
+    pub fn active_session_count(&self) -> usize {
+        self.sessions.lock().unwrap().len()
+    }
+
+    pub fn is_portable(&self) -> bool {
+        #[cfg(windows)]
+        {
+            return matches!(self.chromium, Chromium::Portable(_));
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    pub fn chromium_hint(&self) -> Option<PathBuf> {
+        match &self.chromium {
+            Chromium::Installed => crate::engine::find_chromium().ok(),
+            Chromium::File(path) => Some(path.clone()),
+            #[cfg(windows)]
+            Chromium::Portable(_) => None,
+        }
     }
 
     pub(crate) fn journal_events(&self, filter: hutr_sdk::JournalFilter) -> Result<Value> {

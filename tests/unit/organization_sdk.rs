@@ -6,7 +6,7 @@ use hutr_sdk::{
 
 async fn test_client(
     manager: Arc<Manager>,
-    dir: &tempfile::TempDir,
+    _dir: &tempfile::TempDir,
 ) -> Result<(Client, tokio::task::JoinHandle<std::io::Result<()>>)> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let host = listener.local_addr()?.to_string();
@@ -19,7 +19,6 @@ async fn test_client(
         host,
         origin,
         authorization: format!("Bearer {token}"),
-        media_dir: dir.path().join("media"),
         media_slots: Arc::new(tokio::sync::Semaphore::new(1)),
         loopback_only: true,
     };

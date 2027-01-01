@@ -139,7 +139,7 @@ impl Manager {
             let stamp = now();
             for &id in &ids {
                 if archive {
-                    locks.push(Browser::lock_profile(&self.data.join("profiles").join(id.to_string()))?);
+                    locks.push(Browser::lock_profile(&hutr_core::paths::AppDirs::load(&self.data).profile_dir(id))?);
                     config.archived_at.insert(id, stamp);
                 } else {
                     config.archived_at.remove(&id);
@@ -341,11 +341,12 @@ impl Manager {
     pub fn delete_profile_with_data(&self, id: Uuid, wipe_disk: bool) -> Result<()> {
         self.remove("profile", id)?;
         if wipe_disk {
-            let profile_dir = self.data.join("profiles").join(id.to_string());
+            let dirs = hutr_core::paths::AppDirs::load(&self.data);
+            let profile_dir = dirs.profile_dir(id);
             if profile_dir.exists() {
                 let _ = std::fs::remove_dir_all(&profile_dir);
             }
-            let workspace_dir = self.data.join("workspaces").join(id.to_string());
+            let workspace_dir = dirs.workspace_dir(id);
             if workspace_dir.exists() {
                 let _ = std::fs::remove_dir_all(&workspace_dir);
             }

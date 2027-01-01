@@ -1,3 +1,4 @@
+mod about;
 mod archive;
 mod background;
 mod batch_scenario;
@@ -27,6 +28,7 @@ mod scenario_values;
 mod screenshot;
 mod settings;
 mod startup;
+mod storage_view;
 mod style;
 mod synchronizer;
 mod system;
@@ -112,6 +114,8 @@ pub fn run(manager: Arc<Manager>, data: &Path, follow_parent: bool) -> Result<()
             cookies: Default::default(),
             password_prompt: None,
             passwords: Default::default(),
+            about: Default::default(),
+            storage: Default::default(),
             system: Default::default(),
             extensions: Default::default(),
             viewers: Default::default(),
@@ -241,6 +245,8 @@ struct Launcher {
     cookies: cookies_view::CookiesView,
     password_prompt: Option<(Uuid, String, Option<bool>)>,
     passwords: passwords::Passwords,
+    about: about::AboutPanel,
+    storage: storage_view::StoragePanel,
     system: system::SystemPanel,
     extensions: extensions::Panel,
     viewers: viewer::Windows,
@@ -506,6 +512,7 @@ impl Launcher {
         if ctx.input(|i| i.viewport().close_requested())
             && (!self.confirmed || self.job.is_some())
             && (self.job.is_some()
+                || self.storage.is_migrating()
                 || self.manager.has_pending_start()
                 || self.state["sessions"]
                     .as_object()
@@ -542,6 +549,8 @@ impl Launcher {
                 let batch = self.batch_start.as_ref().filter(|_| self.job.is_some());
                 if batch.is_some() || self.manager.has_pending_start() {
                     ui.label("Текущий запуск завершится. Остальные профили в очереди не откроются.");
+                } else if self.storage.is_migrating() {
+                    ui.label("Дождитесь завершения переноса данных.");
                 } else if self.job.is_some() {
                     ui.label("Дождитесь завершения операции.");
                 }
@@ -549,7 +558,7 @@ impl Launcher {
                     if ui.neon_button("Отмена").clicked() {
                         self.confirm_close = false;
                     }
-                    ui.add_enabled_ui(self.job.is_none() || batch.is_some(), |ui| {
+                    ui.add_enabled_ui(!self.storage.is_migrating() && (self.job.is_none() || batch.is_some()), |ui| {
                         let label = if batch.is_some() { "Отменить очередь и выйти" } else { "Выйти" };
                         if action(ui, label, palette).clicked() {
                             if let Some(review) = batch {
@@ -589,6 +598,8 @@ impl Launcher {
             self.screenshot = Default::default();
         }
         self.catalog.poll(ctx);
+        self.about.poll(ctx);
+        self.storage.poll(ctx);
         self.system.poll(ctx);
         if self.editor.is_none() && self.record.is_none() && !self.confirm_close
             && self.passwords.receive(&self.manager.vault_requests)

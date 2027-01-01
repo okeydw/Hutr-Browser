@@ -37,7 +37,7 @@ pub fn package() -> Result<Package> {
 }
 
 pub fn installed(data: &Path) -> Result<Vec<(Uuid, String)>> {
-    let base = data.join("engines");
+    let base = hutr_core::paths::AppDirs::load(data).engines_dir();
     let mut list = Vec::new();
     if base.try_exists()? {
         for entry in fs::read_dir(&base)? {
@@ -60,7 +60,7 @@ pub fn installed(data: &Path) -> Result<Vec<(Uuid, String)>> {
 }
 
 pub fn binary(data: &Path, key: Uuid) -> Result<PathBuf> {
-    let folder = data.join("engines").join(key.to_string()).join("chromium");
+    let folder = hutr_core::paths::AppDirs::load(data).engines_dir().join(key.to_string()).join("chromium");
     let bin = folder.join(BINARY);
     ensure!(
         bin.is_file()
@@ -77,7 +77,7 @@ pub async fn install(
     progress: Arc<AtomicU64>,
 ) -> Result<Uuid> {
     let package = package()?;
-    let base = data.join("engines");
+    let base = hutr_core::paths::AppDirs::load(&data).engines_dir();
     fs::create_dir_all(&base)?;
     let dir = tempfile::tempdir_in(&base)?;
     let path = dir.path().join("archive");

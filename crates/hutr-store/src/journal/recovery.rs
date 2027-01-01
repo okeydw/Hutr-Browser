@@ -33,7 +33,7 @@ pub(crate) fn update_progress(tx: &rusqlite::Connection, row: &Value) -> Result<
 }
 
 fn lock(data: &Path, profile: Uuid) -> std::io::Result<Option<File>> {
-    let directory = data.join("profiles").join(profile.to_string());
+    let directory = hutr_core::paths::AppDirs::load(data).profile_dir(profile);
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)

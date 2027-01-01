@@ -24,6 +24,8 @@ impl Panel {
                 cookies: Default::default(),
                 password_prompt: None,
                 passwords: Default::default(),
+                about: Default::default(),
+                storage: Default::default(),
                 system: Default::default(),
                 extensions: Default::default(),
                 viewers: Default::default(),

@@ -79,7 +79,7 @@ pub fn unpack_extension_archive(data_dir: &Path, archive_path: &Path) -> Result<
         archive.len() <= MAX_ARCHIVE_FILES,
         "Слишком много файлов в архиве расширения"
     );
-    let dest_root = data_dir.join("extensions");
+    let dest_root = hutr_core::paths::AppDirs::load(data_dir).extensions_dir();
     std::fs::create_dir_all(&dest_root)?;
     let target = dest_root.join(Uuid::new_v4().to_string());
     std::fs::create_dir_all(&target)?;

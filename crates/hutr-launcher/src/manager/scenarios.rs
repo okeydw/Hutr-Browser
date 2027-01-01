@@ -79,7 +79,7 @@ impl Manager {
     async fn do_step(&self, session: &Session, tab: Option<&str>, step: &Step) -> Result<Value> {
         ensure!(!step.template, "Передайте переменные при запуске сохранённого сценария");
         step.validate()?;
-        let dir = self.data.join("screenshots");
+        let dir = hutr_core::paths::AppDirs::load(&self.data).screenshots_dir();
         let action = session.browser.execute(tab, &step.action, &dir);
         let limit = step.timeout_ms.or_else(|| matches!(step.action, StepAction::Wait { .. } | StepAction::Check { .. }).then_some(10000));
         match limit {

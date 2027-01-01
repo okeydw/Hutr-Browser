@@ -63,7 +63,7 @@ pub fn generate() -> Result<Zeroizing<String>> {
 }
 
 pub fn path(data: &Path) -> PathBuf {
-    data.join("vault").join("hutr.kdbx")
+    hutr_core::paths::AppDirs::load(data).vault_file()
 }
 
 fn read(path: &Path) -> Result<Vec<u8>> {

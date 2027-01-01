@@ -8,9 +8,8 @@ pub(super) fn artifact(launcher: &Path, run: &Value, index: usize) -> Option<Pat
     }
     let file = Path::new(run["results"][index]["path"].as_str()?);
     let id = Uuid::parse_str(file.file_stem()?.to_str()?).ok()?;
-    let expected = launcher
-        .parent()?
-        .join("screenshots")
+    let expected = hutr_core::paths::AppDirs::load(launcher.parent()?)
+        .screenshots_dir()
         .join(format!("{id}.png"));
     (file == expected).then_some(expected)
 }

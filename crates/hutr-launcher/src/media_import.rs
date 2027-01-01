@@ -50,9 +50,11 @@ pub async fn handle(
         )
             .into_response();
     };
+    let media_dir = app.media_dir();
+    let _ = std::fs::create_dir_all(&media_dir);
     match timeout(
         Duration::from_secs(300),
-        process(&app.media_dir, import, body),
+        process(&media_dir, import, body),
     )
     .await
     {

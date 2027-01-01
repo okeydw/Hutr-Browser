@@ -102,6 +102,24 @@ impl Store {
         self.1.subscribe()
     }
 
+    pub fn backup_to(&self, dest: &Path) -> Result<()> {
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if dest.exists() {
+            let _ = std::fs::remove_file(dest);
+        }
+        let target = dest
+            .to_str()
+            .context("Путь к резервной копии базы должен быть в UTF-8")?;
+        let conn = self
+            .0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Хранилище недоступно"))?;
+        conn.execute("VACUUM INTO ?1", [target])?;
+        Ok(())
+    }
+
     pub fn snapshot(&self) -> Result<Config> {
         let conn = self
             .0

@@ -17,7 +17,7 @@ pub struct Options {
 }
 
 pub fn root(data: &Path, id: Uuid) -> PathBuf {
-    data.join("workspaces").join(id.to_string())
+    crate::paths::AppDirs::load(data).workspace_dir(id)
 }
 
 pub fn prepare(root: &Path) -> Result<()> {

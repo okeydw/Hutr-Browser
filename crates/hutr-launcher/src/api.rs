@@ -38,13 +38,18 @@ enum ApiRequest {
 #[derive(Clone)]
 pub struct App {
     operations: Arc<operations::Registry>,
-    pub(crate) media_dir: PathBuf,
     pub(crate) media_slots: Arc<tokio::sync::Semaphore>,
     pub(crate) manager: Arc<Manager>,
     host: String,
     origin: String,
     authorization: String,
     loopback_only: bool,
+}
+
+impl App {
+    pub(crate) fn media_dir(&self) -> PathBuf {
+        hutr_core::paths::AppDirs::load(self.manager.data_dir()).media_dir()
+    }
 }
 
 #[cfg(test)]
@@ -123,7 +128,6 @@ pub async fn start(manager: Arc<Manager>, data: &std::path::Path) -> Result<Serv
         host,
         origin: origin.clone(),
         authorization: format!("Bearer {token}"),
-        media_dir: data.join("media"),
         media_slots: Arc::new(tokio::sync::Semaphore::new(1)),
         loopback_only: bind_ip.is_loopback(),
     };
@@ -241,7 +245,6 @@ mod api_config_tests {
         let manager = Manager::open(dir.path().into(), None, true, 1).unwrap();
         let make_app = |loopback_only| App {
             operations: Arc::new(operations::Registry::default()),
-            media_dir: dir.path().join("media"),
             media_slots: Arc::new(tokio::sync::Semaphore::new(1)),
             manager: manager.clone(),
             host: "127.0.0.1:47777".into(),

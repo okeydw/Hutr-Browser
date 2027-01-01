@@ -101,3 +101,17 @@ fn v1_store_upgrades_with_ios_and_android_presets_once() -> Result<()> {
     assert_eq!(reopened.presets.len(), 1);
     Ok(())
 }
+
+#[test]
+fn backup_to_creates_readable_wal_copy() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(&dir.path().join("hutr.db"))?;
+    store.append_activity("ui", &json!({"event": "before-backup"}))?;
+    let copy_path = dir.path().join("nested").join("backup.db");
+    store.backup_to(&copy_path)?;
+    let backup = Store::open(&copy_path)?;
+    let rows = backup.activity("ui")?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["event"], "before-backup");
+    Ok(())
+}

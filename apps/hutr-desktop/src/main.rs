@@ -30,20 +30,7 @@ fn filtered_args_os() -> Vec<std::ffi::OsString> {
 }
 
 fn log_path() -> Option<PathBuf> {
-    #[cfg(target_os = "macos")]
-    {
-        dirs::home_dir().map(|h| h.join("Library/Logs/Hutr Browser/hutr.log"))
-    }
-    #[cfg(windows)]
-    {
-        dirs::data_local_dir().map(|d| d.join("hutr-browser").join("hutr.log"))
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        dirs::state_dir()
-            .or_else(dirs::data_local_dir)
-            .map(|d| d.join("hutr-browser").join("hutr.log"))
-    }
+    hutr_core::paths::app_log_path()
 }
 
 fn append_log(message: &str) {

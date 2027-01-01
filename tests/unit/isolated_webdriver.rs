@@ -99,7 +99,7 @@ async fn isolated_profile_over_windows_webdriver() -> Result<()> {
     let test = HttpTest { http: Client::builder().no_proxy().timeout(Duration::from_secs(120)).build()?,
         origin: format!("http://{host}"), token: Uuid::new_v4().to_string() };
     let app = App { operations: Default::default(), manager: manager.clone(), host, origin: test.origin.clone(), authorization: format!("Bearer {}", test.token),
-        media_dir: data.path().join("media"), media_slots: Arc::new(tokio::sync::Semaphore::new(1)), loopback_only: true };
+        media_slots: Arc::new(tokio::sync::Semaphore::new(1)), loopback_only: true };
     let router = Router::new().route("/api/v1", post(rpc)).nest("/webdriver", webdriver::routes(&app)).with_state(app);
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let result = test.run().await;

@@ -10,11 +10,26 @@ impl Launcher {
             controls::segment(ui, &mut self.designer.tab, 2, "Фон и логотип");
             controls::segment(ui, &mut self.designer.tab, 3, "Стартовая страница");
             if narrow {ui.end_row();}
-            controls::segment(ui, &mut self.designer.tab, 4, "Файлы");
+            controls::segment(ui, &mut self.designer.tab, 4, "Хранилище");
             controls::segment(ui, &mut self.designer.tab, 5, "Движки");
             controls::segment(ui, &mut self.designer.tab, 6, "MCP");
+            controls::segment(ui, &mut self.designer.tab, 7, "О программе");
         });
-        if (4..=6).contains(&self.designer.tab) {
+        if self.designer.tab == 4 {
+            let data = self.path.parent().unwrap();
+            ScrollArea::vertical().id_salt("storage-tab").show(ui, |ui| {
+                ui.set_max_width((ui.available_width() - 12.).min(960.));
+                ui.spacing_mut().item_spacing.y = 10.;
+                self.storage.show(ui, p, &self.manager, data);
+                self.system.show_profile_files(ui, p, &self.manager, &self.state["config"], data, &self.runtime);
+            });
+            return;
+        }
+        if self.designer.tab == 7 {
+            self.about.show(ui, p, &self.manager, &self.state, self.path.parent().unwrap());
+            return;
+        }
+        if (5..=6).contains(&self.designer.tab) {
             self.system.show(ui,p,&self.manager,&self.state["config"],self.path.parent().unwrap(),self.designer.tab,&self.runtime);
             return;
         }

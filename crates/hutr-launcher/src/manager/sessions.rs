@@ -121,7 +121,7 @@ impl Manager {
             }
             self.stop_locked(id).await?;
         }
-        let directory = self.data.join("profiles").join(id.to_string());
+        let directory = hutr_core::paths::AppDirs::load(&self.data).profile_dir(id);
         let (config, lock) = self.store.snapshot_for_start(id, || Browser::lock_profile(&directory))?;
         let profile = config.profiles.get(&id).context("Профиль не найден")?;
         let mut settings = ProfileSettings::resolve(profile, profile.preset_id.and_then(|preset| config.presets.get(&preset)));
@@ -247,7 +247,9 @@ impl Manager {
                     local_home = Some(url::Url::parse("file:///home/hutr/session/home/index.html")?);
                 }
                 *stage = "chromium";
-                Browser::start_isolated_locked(command, lock, &self.data.join("media"), &startup, Some(bundle), services).await?
+                let media_dir = hutr_core::paths::AppDirs::load(&self.data).media_dir();
+                let _ = std::fs::create_dir_all(&media_dir);
+                Browser::start_isolated_locked(command, lock, &media_dir, &startup, Some(bundle), services).await?
             }
             None => {
                 let options = self.store.workspace(id)?;
@@ -274,7 +276,9 @@ impl Manager {
                     let _ = std::fs::remove_file(&badge_path);
                 }
                 vault_bridge = hutr_vault::bridge::start(&directory, id, interactive.then_some(&self.vault_requests)).await?;
-                Browser::start_with_folders(&binary, &directory, lock, &self.data.join("media"), &startup, &extensions,
+                let media_dir = hutr_core::paths::AppDirs::load(&self.data).media_dir();
+                let _ = std::fs::create_dir_all(&media_dir);
+                Browser::start_with_folders(&binary, &directory, lock, &media_dir, &startup, &extensions,
                     gateway.as_deref().map(Gateway::address), self.headless || headless,folders.as_deref(),&self.store.bookmarks(Some(id))?).await?
             }
         };
@@ -438,7 +442,7 @@ impl Manager {
             Some(raw) => hutr_core::model::web_url(raw)?.to_string(),
             None => "https://accounts.google.com/".to_owned(),
         };
-        let directory = self.data.join("profiles").join(id.to_string());
+        let directory = hutr_core::paths::AppDirs::load(&self.data).profile_dir(id);
         std::fs::create_dir_all(&directory)?;
         let lock = Browser::lock_profile(&directory)?;
         drop(lock);
@@ -606,11 +610,12 @@ impl Manager {
             self.registry.remove(id);
             self.on_profile_stopped(id);
             if disposable {
-                let profile_dir = self.data.join("profiles").join(id.to_string());
+                let dirs = hutr_core::paths::AppDirs::load(&self.data);
+                let profile_dir = dirs.profile_dir(id);
                 if profile_dir.exists() {
                     let _ = std::fs::remove_dir_all(&profile_dir);
                 }
-                let workspace_dir = self.data.join("workspaces").join(id.to_string());
+                let workspace_dir = dirs.workspace_dir(id);
                 if workspace_dir.exists() {
                     let _ = std::fs::remove_dir_all(&workspace_dir);
                 }

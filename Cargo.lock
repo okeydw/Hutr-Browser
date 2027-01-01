@@ -1773,6 +1773,7 @@ dependencies = [
  "csv",
  "dirs",
  "hutr-sdk",
+ "libc",
  "rand 0.8.8",
  "ring",
  "serde",
@@ -1781,6 +1782,7 @@ dependencies = [
  "thiserror 2.0.21",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
  "zip 8.6.0",
 ]
 

@@ -486,6 +486,25 @@ impl SystemPanel {
         }
     }
 
+    pub fn show_profile_files(
+        &mut self,
+        ui: &mut Ui,
+        p: Palette,
+        app: &Arc<Manager>,
+        config: &Value,
+        data: &Path,
+        rt: &tokio::runtime::Handle,
+    ) {
+        p.card().inner_margin(18).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            heading(ui, "Файлы профиля", 19.);
+            self.profile(ui, p, app, config, data, 4, rt);
+        });
+        if let Some((ok, msg)) = &self.message {
+            ui.colored_label(if *ok { p.green } else { p.red }, msg);
+        }
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
