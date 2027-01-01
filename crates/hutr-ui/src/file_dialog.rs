@@ -22,21 +22,25 @@ pub fn pick_file(title: &str, filter_label: &str, extensions: &[&str]) -> Option
 }
 
 pub fn pick_folder(title: &str) -> Option<PathBuf> {
+    pick_folder_in(title, None)
+}
+
+pub fn pick_folder_in(title: &str, initial_dir: Option<&std::path::Path>) -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        return pick_folder_windows(title);
+        return pick_folder_windows(title, initial_dir);
     }
     #[cfg(target_os = "macos")]
     {
-        return pick_folder_macos(title);
+        return pick_folder_macos(title, initial_dir);
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        return pick_folder_linux(title);
+        return pick_folder_linux(title, initial_dir);
     }
     #[cfg(not(any(windows, unix)))]
     {
-        let _ = title;
+        let _ = (title, initial_dir);
         None
     }
 }
@@ -141,21 +145,82 @@ fn save_file_windows(title: &str, default_name: &str, filter_label: &str, extens
 }
 
 #[cfg(windows)]
-fn pick_folder_windows(title: &str) -> Option<PathBuf> {
-    let escaped = title.replace('\'', "''");
-    let script = format!(
-        "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '{escaped}'; if ($d.ShowDialog() -eq 'OK') {{ $d.SelectedPath }}"
-    );
-    let out = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-STA", "-Command", &script])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
+struct ComGuard(bool);
+
+#[cfg(windows)]
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe {
+                windows::Win32::System::Com::CoUninitialize();
+            }
+        }
     }
-    let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    (!path.is_empty()).then(|| PathBuf::from(path))
 }
+
+#[cfg(windows)]
+fn nearest_existing_dir(path: &std::path::Path) -> Option<PathBuf> {
+    let mut current = path;
+    loop {
+        if current.is_dir() {
+            return Some(current.to_path_buf());
+        }
+        current = current.parent()?;
+    }
+}
+
+#[cfg(windows)]
+fn pick_folder_windows(title: &str, initial_dir: Option<&std::path::Path>) -> Option<PathBuf> {
+    use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
+        CoInitializeEx, CoTaskMemFree,
+    };
+    use windows::Win32::UI::Shell::{
+        FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
+        IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+    };
+    use windows::core::PCWSTR;
+
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        if hr.is_err() && hr != RPC_E_CHANGED_MODE {
+            return None;
+        }
+        let _com = ComGuard(hr == S_OK || hr == S_FALSE);
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dialog.GetOptions().ok()?;
+        dialog
+            .SetOptions(
+                opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR,
+            )
+            .ok()?;
+        let title_w = to_wide(title);
+        let _ = dialog.SetTitle(PCWSTR(title_w.as_ptr()));
+        if let Some(dir) = initial_dir.and_then(nearest_existing_dir) {
+            let dir_w: Vec<u16> = dir
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            if let Ok(item) =
+                SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(dir_w.as_ptr()), None)
+            {
+                let _ = dialog.SetFolder(&item);
+            }
+        }
+        dialog.Show(None).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let raw = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let result = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0.cast()));
+        result.filter(|s| !s.is_empty()).map(PathBuf::from)
+    }
+}
+
+#[cfg(windows)]
+use std::os::windows::ffi::OsStrExt;
 
 #[cfg(target_os = "macos")]
 fn run_osascript(script: &str) -> Option<PathBuf> {
@@ -189,9 +254,16 @@ fn pick_file_macos(title: &str, extensions: &[&str]) -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn pick_folder_macos(title: &str) -> Option<PathBuf> {
+fn pick_folder_macos(title: &str, initial_dir: Option<&std::path::Path>) -> Option<PathBuf> {
     let escaped = title.replace('"', "\\\"");
-    let script = format!("POSIX path of (choose folder with prompt \"{escaped}\")");
+    let default_clause = initial_dir
+        .filter(|p| p.is_dir())
+        .map(|p| {
+            let loc = p.display().to_string().replace('"', "\\\"");
+            format!(" default location POSIX file \"{loc}\"")
+        })
+        .unwrap_or_default();
+    let script = format!("POSIX path of (choose folder with prompt \"{escaped}\"{default_clause})");
     run_osascript(&script)
 }
 
@@ -239,11 +311,13 @@ fn pick_file_linux(title: &str, filter_label: &str, extensions: &[&str]) -> Opti
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn pick_folder_linux(title: &str) -> Option<PathBuf> {
-    if let Ok(out) = std::process::Command::new("zenity")
-        .args(["--file-selection", "--directory", "--title", title])
-        .output()
-    {
+fn pick_folder_linux(title: &str, initial_dir: Option<&std::path::Path>) -> Option<PathBuf> {
+    let mut cmd = std::process::Command::new("zenity");
+    cmd.args(["--file-selection", "--directory", "--title", title]);
+    if let Some(dir) = initial_dir.filter(|p| p.is_dir()) {
+        cmd.arg(format!("--filename={}/", dir.display()));
+    }
+    if let Ok(out) = cmd.output() {
         if out.status.success() {
             let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
             if !path.is_empty() {
@@ -252,8 +326,12 @@ fn pick_folder_linux(title: &str) -> Option<PathBuf> {
         }
         return None;
     }
+    let start = initial_dir
+        .filter(|p| p.is_dir())
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| ".".to_owned());
     let out = std::process::Command::new("kdialog")
-        .args(["--getexistingdirectory", ".", "--title", title])
+        .args(["--getexistingdirectory", &start, "--title", title])
         .output()
         .ok()?;
     if out.status.success() {

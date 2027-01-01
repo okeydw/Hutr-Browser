@@ -5,8 +5,8 @@ mod setup {
     use anyhow::{Context, Result, bail, ensure};
     use eframe::egui::{
         self, Align, Color32, Context as EguiContext, CornerRadius, FontData, FontDefinitions,
-        FontFamily, FontId, Frame, IconData, Layout, Margin, RichText, Stroke, TextureHandle, Vec2,
-        ViewportBuilder, ViewportCommand,
+        FontFamily, FontId, Frame, IconData, Layout, Margin, RichText, ScrollArea, Stroke,
+        TextureHandle, Vec2, ViewportBuilder, ViewportCommand,
     };
     use ring::digest::{Context as Hash, SHA256};
     use std::{
@@ -32,14 +32,17 @@ mod setup {
     const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
     const INVALID_HANDLE_VALUE: *mut c_void = -1isize as *mut c_void;
     const INSTALLLOGMODE_STANDARD: u32 = 0x0000_1FBF;
+    const REQUIRED_BYTES: u64 = 650 * 1024 * 1024;
 
-    const BG: Color32 = Color32::from_rgb(11, 15, 23);
-    const PANEL: Color32 = Color32::from_rgb(19, 25, 38);
-    const PANEL_ALT: Color32 = Color32::from_rgb(24, 32, 49);
-    const LINE: Color32 = Color32::from_rgb(40, 52, 76);
+    const BG: Color32 = Color32::from_rgb(10, 13, 20);
+    const PANEL: Color32 = Color32::from_rgb(16, 21, 32);
+    const PANEL_ALT: Color32 = Color32::from_rgb(22, 29, 44);
+    const FIELD_BG: Color32 = Color32::from_rgb(12, 16, 25);
+    const LINE: Color32 = Color32::from_rgb(38, 49, 72);
     const TEXT: Color32 = Color32::from_rgb(236, 241, 249);
     const MUTED: Color32 = Color32::from_rgb(148, 163, 189);
-    const ACCENT: Color32 = Color32::from_rgb(168, 128, 255);
+    const ACCENT: Color32 = Color32::from_rgb(148, 108, 255);
+    const ACCENT_BORDER: Color32 = Color32::from_rgb(184, 156, 255);
     const ACCENT_CYAN: Color32 = Color32::from_rgb(56, 214, 245);
     const GREEN: Color32 = Color32::from_rgb(52, 211, 153);
     const AMBER: Color32 = Color32::from_rgb(251, 191, 36);
@@ -93,6 +96,17 @@ mod setup {
 
     fn wide_path(path: &Path) -> Vec<u16> {
         path.as_os_str().encode_wide().chain([0]).collect()
+    }
+
+    fn format_size(bytes: u64) -> String {
+        const MB: f64 = 1024.0 * 1024.0;
+        const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+        let b = bytes as f64;
+        if b >= GB {
+            format!("{:.1} ГБ", b / GB)
+        } else {
+            format!("{:.0} МБ", b / MB)
+        }
     }
 
     pub fn message(body: &str, style: u32) -> i32 {
@@ -149,7 +163,10 @@ mod setup {
             }
         }
         let fallback = default_install_dir();
-        fallback.join("hutr-browser.exe").is_file().then_some(fallback)
+        fallback
+            .join("hutr-browser.exe")
+            .is_file()
+            .then_some(fallback)
     }
 
     fn is_hutr_running() -> bool {
@@ -369,8 +386,15 @@ mod setup {
     }
 
     enum ProgressMsg {
-        Status { fraction: f32, label: String, detail: String },
-        Finished { code: u32 },
+        Status {
+            step: u8,
+            fraction: f32,
+            label: String,
+            detail: String,
+        },
+        Finished {
+            code: u32,
+        },
         Error(String),
     }
 
@@ -383,6 +407,7 @@ mod setup {
         launch_after: bool,
         hutr_running: bool,
         icon_texture: Option<TextureHandle>,
+        step: u8,
         progress: f32,
         status_label: String,
         status_detail: String,
@@ -396,14 +421,17 @@ mod setup {
             let mut visuals = egui::Visuals::dark();
             visuals.panel_fill = BG;
             visuals.window_fill = BG;
-            visuals.extreme_bg_color = Color32::from_rgb(13, 18, 28);
+            visuals.extreme_bg_color = FIELD_BG;
             visuals.widgets.inactive.bg_fill = PANEL_ALT;
             visuals.widgets.inactive.weak_bg_fill = PANEL_ALT;
             visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
+            visuals.widgets.inactive.corner_radius = CornerRadius::same(7);
             visuals.widgets.hovered.bg_fill = Color32::from_rgb(31, 41, 63);
             visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT);
+            visuals.widgets.hovered.corner_radius = CornerRadius::same(7);
             visuals.widgets.active.bg_fill = Color32::from_rgb(39, 51, 78);
-            visuals.selection.bg_fill = ACCENT.gamma_multiply(0.35);
+            visuals.widgets.active.corner_radius = CornerRadius::same(7);
+            visuals.selection.bg_fill = ACCENT.gamma_multiply(0.32);
             cc.egui_ctx.set_visuals(visuals);
 
             let rgba = include_bytes!(concat!(env!("OUT_DIR"), "/icon.rgba")).to_vec();
@@ -429,6 +457,7 @@ mod setup {
                 launch_after: true,
                 hutr_running: is_hutr_running(),
                 icon_texture: Some(texture),
+                step: 0,
                 progress: 0.0,
                 status_label: "Подготовка...".to_owned(),
                 status_detail: String::new(),
@@ -439,9 +468,9 @@ mod setup {
 
         fn start_install(&mut self, ctx: EguiContext) {
             let dir = normalize_install_dir(&self.install_dir);
-            if dir.is_empty() {
+            if dir.is_empty() || !Path::new(&dir).is_absolute() {
                 self.screen = Screen::Failed {
-                    error: "Укажите папку для установки.".to_owned(),
+                    error: "Укажите корректный абсолютный путь для установки.".to_owned(),
                 };
                 return;
             }
@@ -449,8 +478,9 @@ mod setup {
             let desktop_shortcut = self.desktop_shortcut;
             let (tx, rx) = mpsc::channel();
             self.rx = Some(rx);
-            self.progress = 0.02;
-            self.status_label = "Подготовка файлов установки...".to_owned();
+            self.step = 0;
+            self.progress = 0.03;
+            self.status_label = "Проверка запущенных процессов...".to_owned();
             self.status_detail.clear();
             self.screen = Screen::Installing;
 
@@ -458,7 +488,8 @@ mod setup {
                 let run = || -> Result<u32> {
                     if is_hutr_running() {
                         let _ = tx.send(ProgressMsg::Status {
-                            fraction: 0.03,
+                            step: 0,
+                            fraction: 0.05,
                             label: "Закрытие запущенного Hutr Browser...".to_owned(),
                             detail: String::new(),
                         });
@@ -474,13 +505,14 @@ mod setup {
                             done as f32 / total as f32
                         };
                         let fraction = if stage.starts_with("Распаковка") {
-                            0.05 + ratio * 0.25
+                            0.08 + ratio * 0.25
                         } else {
-                            0.30 + ratio * 0.15
+                            0.33 + ratio * 0.17
                         };
                         let mb_done = done as f64 / (1024.0 * 1024.0);
                         let mb_total = total as f64 / (1024.0 * 1024.0);
                         let _ = tx.send(ProgressMsg::Status {
+                            step: 1,
                             fraction,
                             label: stage.to_owned(),
                             detail: format!("{mb_done:.1} / {mb_total:.1} МБ"),
@@ -488,7 +520,8 @@ mod setup {
                         ctx.request_repaint();
                     })?;
                     let _ = tx.send(ProgressMsg::Status {
-                        fraction: 0.50,
+                        step: 2,
+                        fraction: 0.54,
                         label: "Установка Hutr Browser и Chromium...".to_owned(),
                         detail: "Это может занять около минуты.".to_owned(),
                     });
@@ -517,10 +550,12 @@ mod setup {
             while let Ok(msg) = rx.try_recv() {
                 match msg {
                     ProgressMsg::Status {
+                        step,
                         fraction,
                         label,
                         detail,
                     } => {
+                        self.step = step;
                         self.progress = fraction.clamp(0.0, 0.99);
                         self.status_label = label;
                         self.status_detail = detail;
@@ -529,14 +564,18 @@ mod setup {
                     ProgressMsg::Error(err) => finished = Some(Err(err)),
                 }
             }
-            if matches!(self.screen, Screen::Installing) && self.progress >= 0.49 && self.progress < 0.92 {
-                self.progress = (self.progress + 0.0025).min(0.92);
+            if matches!(self.screen, Screen::Installing)
+                && self.progress >= 0.52
+                && self.progress < 0.92
+            {
+                self.progress = (self.progress + 0.002).min(0.92);
                 ctx.request_repaint_after(Duration::from_millis(120));
             }
             if let Some(outcome) = finished {
                 self.rx = None;
                 match outcome {
                     Ok(0) => {
+                        self.step = 3;
                         self.progress = 1.0;
                         self.screen = Screen::Done {
                             reboot_required: false,
@@ -547,6 +586,7 @@ mod setup {
                         }
                     }
                     Ok(3010) => {
+                        self.step = 3;
                         self.progress = 1.0;
                         self.screen = Screen::Done {
                             reboot_required: true,
@@ -559,7 +599,7 @@ mod setup {
                         let log_path = setup_log_path();
                         self.screen = Screen::Failed {
                             error: format!(
-                                "Windows Installer завершился с ошибкой ({code}): {}.\nЛог: {}",
+                                "Windows Installer завершился с ошибкой ({code}): {}.\n\nЛог: {}",
                                 std::io::Error::from_raw_os_error(code as i32),
                                 log_path.display()
                             ),
@@ -578,57 +618,114 @@ mod setup {
             .fill(color.gamma_multiply(0.14))
             .stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.45)))
             .corner_radius(CornerRadius::same(99))
-            .inner_margin(Margin::symmetric(9, 3))
+            .inner_margin(Margin::symmetric(8, 2))
             .show(ui, |ui| {
-                ui.label(RichText::new(text).color(color).size(11.5).strong());
+                ui.label(RichText::new(text).color(color).size(11.0).strong());
             });
+    }
+
+    fn card(border: Color32) -> Frame {
+        Frame::new()
+            .fill(PANEL)
+            .stroke(Stroke::new(1.0_f32, border))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(Margin::same(16))
     }
 
     fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         ui.add(
-            egui::Button::new(RichText::new(label).color(Color32::WHITE).size(13.5).strong())
+            egui::Button::new(RichText::new(label).color(Color32::WHITE).size(13.0).strong())
                 .fill(ACCENT)
-                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(198, 170, 255)))
+                .stroke(Stroke::new(1.0_f32, ACCENT_BORDER))
                 .corner_radius(CornerRadius::same(8))
-                .min_size(Vec2::new(132.0, 34.0)),
+                .min_size(Vec2::new(142.0, 34.0)),
         )
     }
 
-    fn secondary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    fn secondary_button(ui: &mut egui::Ui, label: &str, min_w: f32) -> egui::Response {
         ui.add(
             egui::Button::new(RichText::new(label).color(TEXT).size(13.0))
                 .fill(PANEL_ALT)
                 .stroke(Stroke::new(1.0_f32, LINE))
                 .corner_radius(CornerRadius::same(8))
-                .min_size(Vec2::new(92.0, 34.0)),
+                .min_size(Vec2::new(min_w, 34.0)),
         )
     }
 
-    fn pick_install_folder() -> Option<PathBuf> {
-        hutr_ui::file_dialog::pick_folder("Выберите папку установки Hutr Browser")
+    fn step_row(ui: &mut egui::Ui, title: &str, active_step: u8, row_step: u8) {
+        let (dot_color, text_color, status) = if active_step > row_step {
+            (GREEN, TEXT, "Готово")
+        } else if active_step == row_step {
+            (ACCENT, TEXT, "Выполняется")
+        } else {
+            (LINE, MUTED, "Ожидание")
+        };
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+            ui.painter().circle_filled(rect.center(), 4.5, dot_color);
+            ui.label(RichText::new(title).color(text_color).size(13.0));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(status)
+                        .color(if active_step > row_step {
+                            GREEN
+                        } else if active_step == row_step {
+                            ACCENT_CYAN
+                        } else {
+                            MUTED
+                        })
+                        .size(11.5),
+                );
+            });
+        });
+    }
+
+    fn pick_install_folder(current: &str) -> Option<PathBuf> {
+        let initial = Path::new(current);
+        hutr_ui::file_dialog::pick_folder_in(
+            "Выберите папку установки Hutr Browser",
+            (!current.trim().is_empty()).then_some(initial),
+        )
     }
 
     impl eframe::App for InstallerApp {
         fn update(&mut self, ctx: &EguiContext, _frame: &mut eframe::Frame) {
             self.poll_progress(ctx);
-            egui::CentralPanel::default()
-                .frame(Frame::new().fill(BG).inner_margin(Margin::same(24)))
+
+            egui::TopBottomPanel::top("setup_header")
+                .show_separator_line(false)
+                .frame(
+                    Frame::new()
+                        .fill(PANEL)
+                        .inner_margin(Margin::symmetric(24, 16)),
+                )
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
-                        if let Some(tex) = &self.icon_texture {
-                            ui.image((tex.id(), Vec2::splat(36.0)));
-                            ui.add_space(6.0);
-                        }
+                        Frame::new()
+                            .fill(PANEL_ALT)
+                            .stroke(Stroke::new(1.0_f32, LINE))
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(Margin::same(8))
+                            .show(ui, |ui| {
+                                if let Some(tex) = &self.icon_texture {
+                                    ui.image((tex.id(), Vec2::splat(28.0)));
+                                }
+                            });
+                        ui.add_space(10.0);
                         ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.spacing_mut().item_spacing.y = 3.0;
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("Hutr Browser Full")
+                                    RichText::new("Hutr Browser")
                                         .font(FontId::proportional(20.0))
                                         .color(TEXT)
                                         .strong(),
                                 );
-                                badge(ui, &format!("v{}", env!("CARGO_PKG_VERSION")), ACCENT_CYAN);
+                                badge(
+                                    ui,
+                                    &format!("v{}", env!("CARGO_PKG_VERSION")),
+                                    ACCENT_CYAN,
+                                );
                                 badge(
                                     ui,
                                     if self.is_upgrade {
@@ -640,232 +737,397 @@ mod setup {
                                 );
                             });
                             ui.label(
-                                RichText::new("Установщик браузера и комплекта Chromium для текущего пользователя")
+                                RichText::new("Установщик браузера и комплекта Chromium для Windows")
                                     .color(MUTED)
                                     .size(12.0),
                             );
                         });
                     });
+                    let rect = ui.max_rect();
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(rect.left() - 24.0, rect.bottom() + 16.0),
+                            egui::pos2(rect.right() + 24.0, rect.bottom() + 16.0),
+                        ],
+                        Stroke::new(1.0_f32, LINE),
+                    );
+                });
 
-                    ui.add_space(16.0);
-
+            egui::TopBottomPanel::bottom("setup_footer")
+                .show_separator_line(false)
+                .frame(
+                    Frame::new()
+                        .fill(PANEL)
+                        .inner_margin(Margin::symmetric(24, 14)),
+                )
+                .show(ctx, |ui| {
+                    let rect = ui.max_rect();
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(rect.left() - 24.0, rect.top() - 14.0),
+                            egui::pos2(rect.right() + 24.0, rect.top() - 14.0),
+                        ],
+                        Stroke::new(1.0_f32, LINE),
+                    );
                     match &self.screen {
                         Screen::Configure => {
-                            Frame::new()
-                                .fill(PANEL)
-                                .stroke(Stroke::new(1.0_f32, LINE))
-                                .corner_radius(CornerRadius::same(10))
-                                .inner_margin(Margin::same(14))
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.label(
-                                        RichText::new("Существующие профили, куки и прокси в %LOCALAPPDATA%\\hutr-browser сохраняются при обновлении.")
-                                            .color(MUTED)
-                                            .size(12.0),
-                                    );
-                                    ui.add_space(12.0);
-                                    ui.label(
-                                        RichText::new("Папка установки")
-                                            .color(TEXT)
-                                            .size(12.5)
-                                            .strong(),
-                                    );
-                                    ui.add_space(4.0);
-                                    ui.horizontal(|ui| {
-                                        let width = (ui.available_width() - 188.0).max(160.0);
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut self.install_dir)
-                                                .desired_width(width)
-                                                .margin(Margin::symmetric(10, 7)),
-                                        );
-                                        if secondary_button(ui, "Обзор...").clicked() {
-                                            if let Some(folder) = pick_install_folder() {
-                                                self.install_dir = folder.display().to_string();
-                                            }
-                                        }
-                                        if secondary_button(ui, "Сбросить").clicked() {
-                                            self.install_dir = self.default_dir.clone();
-                                        }
-                                    });
-                                    ui.add_space(12.0);
-                                    ui.checkbox(
-                                        &mut self.desktop_shortcut,
-                                        RichText::new("Создать ярлык на рабочем столе")
-                                            .color(TEXT)
-                                            .size(13.0),
-                                    );
-                                    ui.checkbox(
-                                        &mut self.launch_after,
-                                        RichText::new("Запустить Hutr Browser после установки")
-                                            .color(TEXT)
-                                            .size(13.0),
-                                    );
-                                });
-
-                            if self.hutr_running {
-                                ui.add_space(12.0);
-                                Frame::new()
-                                    .fill(AMBER.gamma_multiply(0.10))
-                                    .stroke(Stroke::new(1.0_f32, AMBER.gamma_multiply(0.45)))
-                                    .corner_radius(CornerRadius::same(10))
-                                    .inner_margin(Margin::symmetric(12, 10))
-                                    .show(ui, |ui| {
-                                        ui.set_width(ui.available_width());
-                                        ui.horizontal(|ui| {
-                                            ui.label(
-                                                RichText::new("Hutr Browser сейчас запущен. Закройте его перед установкой.")
-                                                    .color(AMBER)
-                                                    .size(12.0),
-                                            );
-                                            ui.with_layout(
-                                                Layout::right_to_left(Align::Center),
-                                                |ui| {
-                                                    if ui.button("Закрыть Hutr").clicked() {
-                                                        close_running_hutr();
-                                                        self.hutr_running = is_hutr_running();
-                                                    }
-                                                },
-                                            );
-                                        });
-                                    });
-                            }
-
-                            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                                ui.horizontal(|ui| {
-                                    if secondary_button(ui, "Отмена").clicked() {
-                                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                            let normalized = normalize_install_dir(&self.install_dir);
+                            let valid_path =
+                                !normalized.is_empty() && Path::new(&normalized).is_absolute();
+                            ui.horizontal(|ui| {
+                                if secondary_button(ui, "Отмена", 96.0).clicked() {
+                                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let label = if self.is_upgrade {
+                                        "Обновить"
+                                    } else {
+                                        "Установить"
+                                    };
+                                    if ui
+                                        .add_enabled_ui(valid_path, |ui| primary_button(ui, label))
+                                        .inner
+                                        .clicked()
+                                    {
+                                        self.start_install(ctx.clone());
                                     }
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        let label = if self.is_upgrade {
-                                            "Обновить"
-                                        } else {
-                                            "Установить"
-                                        };
-                                        if primary_button(ui, label).clicked() {
-                                            self.start_install(ctx.clone());
-                                        }
-                                    });
                                 });
                             });
                         }
                         Screen::Installing => {
-                            ui.add_space(12.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Пожалуйста, не закрывайте окно до завершения.")
+                                        .color(MUTED)
+                                        .size(12.0),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.spinner();
+                                });
+                            });
+                        }
+                        Screen::Done { .. } => {
+                            ui.horizontal(|ui| {
+                                if secondary_button(ui, "Готово", 96.0).clicked() {
+                                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if primary_button(ui, "Открыть Hutr Browser").clicked() {
+                                        let _ = launch_hutr(Path::new(&self.install_dir));
+                                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                                    }
+                                });
+                            });
+                        }
+                        Screen::Failed { .. } => {
+                            ui.horizontal(|ui| {
+                                if secondary_button(ui, "Закрыть", 96.0).clicked() {
+                                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                                }
+                                ui.add_space(6.0);
+                                if secondary_button(ui, "Открыть лог", 112.0).clicked() {
+                                    open_log_file();
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if primary_button(ui, "Назад").clicked() {
+                                        self.hutr_running = is_hutr_running();
+                                        self.screen = Screen::Configure;
+                                    }
+                                });
+                            });
+                        }
+                    }
+                });
+
+            egui::CentralPanel::default()
+                .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(24, 18)))
+                .show(ctx, |ui| match &self.screen {
+                    Screen::Configure => {
+                        ui.spacing_mut().item_spacing.y = 12.0;
+
+                        card(LINE).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 8.0;
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Папка установки")
+                                        .color(TEXT)
+                                        .size(13.5)
+                                        .strong(),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let is_default =
+                                        normalize_install_dir(&self.install_dir) == self.default_dir;
+                                    if !is_default
+                                        && ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("По умолчанию")
+                                                        .color(ACCENT_CYAN)
+                                                        .size(12.0),
+                                                )
+                                                .frame(false),
+                                            )
+                                            .clicked()
+                                    {
+                                        self.install_dir = self.default_dir.clone();
+                                    }
+                                });
+                            });
+                            ui.horizontal(|ui| {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if secondary_button(ui, "Обзор…", 96.0).clicked() {
+                                        if let Some(folder) =
+                                            pick_install_folder(&self.install_dir)
+                                        {
+                                            self.install_dir = folder.display().to_string();
+                                        }
+                                    }
+                                    ui.add_space(6.0);
+                                    let input_w = ui.available_width();
+                                    Frame::new()
+                                        .fill(FIELD_BG)
+                                        .stroke(Stroke::new(1.0_f32, LINE))
+                                        .corner_radius(CornerRadius::same(8))
+                                        .inner_margin(Margin::symmetric(10, 0))
+                                        .show(ui, |ui| {
+                                            ui.set_min_size(Vec2::new(input_w - 22.0, 32.0));
+                                            ui.with_layout(
+                                                Layout::left_to_right(Align::Center),
+                                                |ui| {
+                                                    ui.add(
+                                                        egui::TextEdit::singleline(
+                                                            &mut self.install_dir,
+                                                        )
+                                                        .frame(false)
+                                                        .desired_width(ui.available_width())
+                                                        .vertical_align(Align::Center),
+                                                    );
+                                                },
+                                            );
+                                        });
+                                });
+                            });
+                            let clean = normalize_install_dir(&self.install_dir);
+                            let path = Path::new(&clean);
+                            if clean.is_empty() || !path.is_absolute() {
+                                ui.label(
+                                    RichText::new("Укажите абсолютный путь (например, C:\\... или S:\\Hutr).")
+                                        .color(RED)
+                                        .size(11.5),
+                                );
+                            } else if let Some((free, total)) = hutr_core::paths::disk_space(path) {
+                                let enough = free >= REQUIRED_BYTES;
+                                let color = if enough { MUTED } else { RED };
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Свободно на диске: {} из {} · требуется ~{}",
+                                        format_size(free),
+                                        format_size(total),
+                                        format_size(REQUIRED_BYTES)
+                                    ))
+                                    .color(color)
+                                    .size(11.5),
+                                );
+                            }
+                        });
+
+                        card(LINE).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 8.0;
+                            ui.label(
+                                RichText::new("Параметры")
+                                    .color(TEXT)
+                                    .size(13.5)
+                                    .strong(),
+                            );
+                            ui.checkbox(
+                                &mut self.desktop_shortcut,
+                                RichText::new("Создать ярлык на рабочем столе")
+                                    .color(TEXT)
+                                    .size(13.0),
+                            );
+                            ui.checkbox(
+                                &mut self.launch_after,
+                                RichText::new("Запустить Hutr Browser после установки")
+                                    .color(TEXT)
+                                    .size(13.0),
+                            );
+                            ui.add_space(2.0);
+                            ui.separator();
+                            ui.label(
+                                RichText::new(
+                                    "Ваши профили, куки и прокси сохранятся без изменений.",
+                                )
+                                .color(MUTED)
+                                .size(12.0),
+                            );
+                        });
+
+                        if self.hutr_running {
                             Frame::new()
-                                .fill(PANEL)
-                                .stroke(Stroke::new(1.0_f32, LINE))
+                                .fill(AMBER.gamma_multiply(0.10))
+                                .stroke(Stroke::new(1.0_f32, AMBER.gamma_multiply(0.45)))
                                 .corner_radius(CornerRadius::same(10))
-                                .inner_margin(Margin::same(18))
+                                .inner_margin(Margin::symmetric(14, 10))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
-                                    ui.label(
-                                        RichText::new(&self.status_label)
-                                            .color(TEXT)
-                                            .size(14.5)
-                                            .strong(),
-                                    );
-                                    ui.add_space(10.0);
-                                    ui.add(
-                                        egui::ProgressBar::new(self.progress)
-                                            .desired_height(14.0)
-                                            .corner_radius(CornerRadius::same(7))
-                                            .fill(ACCENT)
-                                            .show_percentage(),
-                                    );
-                                    ui.add_space(8.0);
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("Закрыть Hutr")
+                                                        .color(TEXT)
+                                                        .size(12.0),
+                                                )
+                                                .fill(PANEL_ALT)
+                                                .stroke(Stroke::new(
+                                                    1.0_f32,
+                                                    AMBER.gamma_multiply(0.6),
+                                                ))
+                                                .corner_radius(CornerRadius::same(7))
+                                                .min_size(Vec2::new(112.0, 30.0)),
+                                            )
+                                            .clicked()
+                                        {
+                                            close_running_hutr();
+                                            self.hutr_running = is_hutr_running();
+                                        }
+                                        ui.with_layout(
+                                            Layout::left_to_right(Align::Center),
+                                            |ui| {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(
+                                                            "Hutr Browser сейчас запущен. Закройте его перед установкой.",
+                                                        )
+                                                        .color(AMBER)
+                                                        .size(12.0),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                            },
+                                        );
+                                    });
+                                });
+                        }
+                    }
+                    Screen::Installing => {
+                        ui.spacing_mut().item_spacing.y = 14.0;
+                        card(LINE).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 10.0;
+                            ui.label(
+                                RichText::new(&self.status_label)
+                                    .color(TEXT)
+                                    .size(15.0)
+                                    .strong(),
+                            );
+                            ui.add(
+                                egui::ProgressBar::new(self.progress)
+                                    .desired_height(10.0)
+                                    .corner_radius(CornerRadius::same(5))
+                                    .fill(ACCENT),
+                            );
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("{:.0}%", self.progress * 100.0))
+                                        .color(ACCENT_CYAN)
+                                        .size(12.5)
+                                        .strong(),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(
                                         RichText::new(&self.status_detail)
                                             .color(MUTED)
                                             .size(12.0),
                                     );
                                 });
-                        }
-                        Screen::Done { reboot_required } => {
-                            let reboot = *reboot_required;
-                            ui.add_space(10.0);
+                            });
+                            ui.separator();
+                            step_row(ui, "Проверка запущенных процессов", self.step, 0);
+                            step_row(ui, "Распаковка и проверка SHA-256", self.step, 1);
+                            step_row(ui, "Установка Hutr Browser и Chromium", self.step, 2);
+                        });
+                    }
+                    Screen::Done { reboot_required } => {
+                        let reboot = *reboot_required;
+                        card(GREEN.gamma_multiply(0.5)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 10.0;
+                            badge(ui, "Готово", GREEN);
+                            ui.label(
+                                RichText::new(if self.is_upgrade {
+                                    "Hutr Browser успешно обновлён"
+                                } else {
+                                    "Hutr Browser успешно установлен"
+                                })
+                                .color(TEXT)
+                                .size(16.5)
+                                .strong(),
+                            );
                             Frame::new()
-                                .fill(PANEL)
-                                .stroke(Stroke::new(1.0_f32, GREEN.gamma_multiply(0.5)))
-                                .corner_radius(CornerRadius::same(10))
-                                .inner_margin(Margin::same(18))
+                                .fill(FIELD_BG)
+                                .stroke(Stroke::new(1.0_f32, LINE))
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::symmetric(12, 8))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
-                                    ui.label(
-                                        RichText::new(if self.is_upgrade {
-                                            "Hutr Browser успешно обновлён"
-                                        } else {
-                                            "Hutr Browser успешно установлен"
-                                        })
-                                        .color(GREEN)
-                                        .size(15.5)
-                                        .strong(),
-                                    );
-                                    ui.add_space(8.0);
-                                    ui.label(
-                                        RichText::new(format!("Путь: {}", self.install_dir))
-                                            .color(TEXT)
-                                            .size(12.5),
-                                    );
-                                    ui.add_space(6.0);
-                                    ui.label(
-                                        RichText::new(if reboot {
-                                            "Для завершения замены системных файлов требуется перезагрузка Windows."
-                                        } else {
-                                            "Приложение доступно в меню «Пуск» и в «Приложениях Windows»."
-                                        })
-                                        .color(MUTED)
-                                        .size(12.0),
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&self.install_dir)
+                                                .monospace()
+                                                .color(TEXT)
+                                                .size(12.0),
+                                        )
+                                        .wrap(),
                                     );
                                 });
-                            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                                ui.horizontal(|ui| {
-                                    if secondary_button(ui, "Готово").clicked() {
-                                        ctx.send_viewport_cmd(ViewportCommand::Close);
-                                    }
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if primary_button(ui, "Открыть Hutr Browser").clicked() {
-                                            let _ = launch_hutr(Path::new(&self.install_dir));
-                                            ctx.send_viewport_cmd(ViewportCommand::Close);
-                                        }
-                                    });
-                                });
-                            });
-                        }
-                        Screen::Failed { error } => {
-                            let err_text = error.clone();
-                            ui.add_space(10.0);
+                            ui.label(
+                                RichText::new(if reboot {
+                                    "Для завершения замены системных файлов требуется перезагрузка Windows."
+                                } else {
+                                    "Приложение доступно в меню «Пуск» и в «Приложениях Windows»."
+                                })
+                                .color(MUTED)
+                                .size(12.0),
+                            );
+                        });
+                    }
+                    Screen::Failed { error } => {
+                        let err_text = error.clone();
+                        card(RED.gamma_multiply(0.5)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 10.0;
+                            badge(ui, "Ошибка", RED);
+                            ui.label(
+                                RichText::new("Не удалось завершить установку")
+                                    .color(TEXT)
+                                    .size(15.5)
+                                    .strong(),
+                            );
                             Frame::new()
-                                .fill(PANEL)
-                                .stroke(Stroke::new(1.0_f32, RED.gamma_multiply(0.5)))
-                                .corner_radius(CornerRadius::same(10))
-                                .inner_margin(Margin::same(16))
+                                .fill(FIELD_BG)
+                                .stroke(Stroke::new(1.0_f32, LINE))
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::same(10))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
-                                    ui.label(
-                                        RichText::new("Ошибка установки")
-                                            .color(RED)
-                                            .size(15.0)
-                                            .strong(),
-                                    );
-                                    ui.add_space(8.0);
-                                    ui.label(RichText::new(&err_text).color(TEXT).size(12.0));
+                                    ScrollArea::vertical()
+                                        .max_height(190.0)
+                                        .show(ui, |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&err_text)
+                                                        .color(TEXT)
+                                                        .size(12.0),
+                                                )
+                                                .selectable(true)
+                                                .wrap(),
+                                            );
+                                        });
                                 });
-                            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                                ui.horizontal(|ui| {
-                                    if secondary_button(ui, "Закрыть").clicked() {
-                                        ctx.send_viewport_cmd(ViewportCommand::Close);
-                                    }
-                                    if secondary_button(ui, "Открыть лог").clicked() {
-                                        open_log_file();
-                                    }
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if primary_button(ui, "Назад").clicked() {
-                                            self.hutr_running = is_hutr_running();
-                                            self.screen = Screen::Configure;
-                                        }
-                                    });
-                                });
-                            });
-                        }
+                        });
                     }
                 });
         }
@@ -929,7 +1191,7 @@ mod setup {
         );
         let options = eframe::NativeOptions {
             viewport: ViewportBuilder::default()
-                .with_inner_size([560.0, 420.0])
+                .with_inner_size([640.0, 480.0])
                 .with_resizable(false)
                 .with_maximize_button(false)
                 .with_title("Hutr Browser Setup")

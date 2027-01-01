@@ -395,17 +395,21 @@ impl StoragePanel {
             } else {
                 ui.add_space(4.);
                 ui.horizontal(|ui| {
-                    let width = (ui.available_width() - 96.).max(160.);
-                    ui.add(controls::Field::new(
-                        TextEdit::singleline(&mut self.root_input)
-                            .desired_width(width)
-                            .hint_text(theme::hint(p, r"Например: S:\Hutr")),
-                    ));
-                    if ui.add_enabled(!busy, GlowButton::new("Обзор")).clicked() {
-                        if let Some(picked) = file_dialog::pick_folder("Выберите каталог данных Hutr") {
-                            self.root_input = picked.display().to_string();
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add_enabled(!busy, GlowButton::new("Обзор…")).clicked() {
+                            if let Some(picked) = file_dialog::pick_folder_in(
+                                "Выберите каталог данных Hutr",
+                                Some(data),
+                            ) {
+                                self.root_input = picked.display().to_string();
+                            }
                         }
-                    }
+                        ui.add(controls::Field::new(
+                            TextEdit::singleline(&mut self.root_input)
+                                .desired_width(ui.available_width())
+                                .hint_text(theme::hint(p, r"Например: S:\Hutr")),
+                        ));
+                    });
                 });
                 let trimmed = self.root_input.trim().trim_matches('"');
                 let target_path = (!trimmed.is_empty()).then(|| PathBuf::from(trimmed));
@@ -530,20 +534,23 @@ impl StoragePanel {
                     );
                     let input = self.category_inputs.entry(cat).or_default();
                     ui.horizontal(|ui| {
-                        let width = (ui.available_width() - 96.).max(160.);
-                        ui.add(controls::Field::new(
-                            TextEdit::singleline(input)
-                                .desired_width(width)
-                                .hint_text(theme::hint(
-                                    p,
-                                    &data.join(cat.subdir()).display().to_string(),
-                                )),
-                        ));
-                        if ui.add_enabled(!busy, GlowButton::new("Обзор")).clicked() {
-                            if let Some(picked) = file_dialog::pick_folder(cat.label()) {
-                                *input = picked.display().to_string();
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.add_enabled(!busy, GlowButton::new("Обзор…")).clicked() {
+                                if let Some(picked) =
+                                    file_dialog::pick_folder_in(cat.label(), Some(&current_path))
+                                {
+                                    *input = picked.display().to_string();
+                                }
                             }
-                        }
+                            ui.add(controls::Field::new(
+                                TextEdit::singleline(input)
+                                    .desired_width(ui.available_width())
+                                    .hint_text(theme::hint(
+                                        p,
+                                        &data.join(cat.subdir()).display().to_string(),
+                                    )),
+                            ));
+                        });
                     });
                     let trimmed = input.trim().trim_matches('"');
                     let candidate = (!trimmed.is_empty()).then(|| PathBuf::from(trimmed));
