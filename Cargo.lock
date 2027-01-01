@@ -1887,6 +1887,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "hutr-core",
+ "hutr-fingerprint",
  "hutr-launcher",
  "hutr-proxy",
  "hutr-sdk",

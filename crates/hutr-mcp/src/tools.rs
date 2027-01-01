@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 pub fn catalog(include_browser_actions: bool) -> Vec<Value> {
-    let tool = |name: &str, description: &str, props: Value, required: Value, read: bool| {
+    let tool_full = |name: &str, description: &str, props: Value, required: Value, read: bool, destructive: bool| {
         json!({
             "name": name,
             "description": description,
@@ -12,9 +12,13 @@ pub fn catalog(include_browser_actions: bool) -> Vec<Value> {
                 "additionalProperties": false
             },
             "annotations": {
-                "readOnlyHint": read
+                "readOnlyHint": read,
+                "destructiveHint": destructive
             }
         })
+    };
+    let tool = |name: &str, description: &str, props: Value, required: Value, read: bool| {
+        tool_full(name, description, props, required, read, false)
     };
     let mut list = vec![
         tool(
@@ -62,7 +66,7 @@ pub fn catalog(include_browser_actions: bool) -> Vec<Value> {
         ),
         tool(
             "create_profile",
-            "Create a new browser profile with optional browser persona, OS, preset ID, folder, proxy ID, and disposable flag.",
+            "Create a new browser profile with optional browser persona, OS, preset ID, folder, proxy ID, and disposable flag. Rule: reuse one profile per chat session (check list_profiles first); only create extra profiles if the user explicitly asks to work with multiple profiles.",
             json!({
                 "name": {"type": "string", "minLength": 1, "maxLength": 120},
                 "browser": {"type": "string", "enum": ["chrome", "edge", "safari", "firefox"]},
@@ -79,7 +83,7 @@ pub fn catalog(include_browser_actions: bool) -> Vec<Value> {
         ),
         tool(
             "quick_create_profile",
-            "Quickly create a profile with a randomized antidetect fingerprint persona.",
+            "Quickly create a profile with a randomized antidetect fingerprint persona. Rule: reuse one profile per chat session (check list_profiles first); only create extra profiles if the user explicitly asks to work with multiple profiles.",
             json!({
                 "name": {"type": "string", "maxLength": 120},
                 "browser": {"type": "string", "enum": ["chrome", "edge", "safari", "firefox"]},
@@ -91,18 +95,93 @@ pub fn catalog(include_browser_actions: bool) -> Vec<Value> {
             false,
         ),
         tool(
+            "get_profile_details",
+            "Read settings, emulation/privacy summary, workspace options, and resolved directories of an MCP-enabled profile.",
+            json!({
+                "profile_id": {"type": "string"}
+            }),
+            json!(["profile_id"]),
+            true,
+        ),
+        tool(
             "update_profile",
-            "Update an existing profile name, proxy binding, or start URLs.",
+            "Update an MCP-enabled profile: name, proxy, start URLs, icon, preset, folder, disposable flag, emulation/privacy settings, or workspace engine options (shared_folders, system_chrome, managed_engine_id).",
             json!({
                 "profile_id": {"type": "string"},
                 "name": {"type": "string", "minLength": 1, "maxLength": 120},
                 "proxy_id": {"type": "string"},
                 "start_urls": {"type": "array", "items": {"type": "string"}},
                 "icon": {"type": "string", "maxLength": 33000},
-                "icon_color": {"type": "integer", "minimum": 0, "maximum": 9}
+                "icon_color": {"type": "integer", "minimum": 0, "maximum": 9},
+                "preset_id": {"type": "string"},
+                "folder": {"type": "string", "maxLength": 80},
+                "disposable": {"type": "boolean"},
+                "timezone": {"type": "string"},
+                "locale": {"type": "string"},
+                "webrtc_mode": {"type": "string", "enum": ["disabled", "proxy_only", "real"]},
+                "canvas_noise": {"type": "boolean"},
+                "audio_noise": {"type": "boolean"},
+                "disable_webgpu": {"type": "boolean"},
+                "window_size": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+                "block_trackers": {"type": "boolean"},
+                "clean_utm": {"type": "boolean"},
+                "clean_click_ids": {"type": "boolean"},
+                "block_third_party_cookies": {"type": "boolean"},
+                "do_not_track": {"type": "boolean"},
+                "shared_folders": {"type": "boolean"},
+                "system_chrome": {"type": "boolean"},
+                "managed_engine_id": {"type": "string"}
             }),
             json!(["profile_id"]),
             false,
+        ),
+        tool(
+            "list_presets",
+            "List configured antidetect and privacy presets.",
+            json!({}),
+            json!([]),
+            true,
+        ),
+        tool(
+            "update_preset",
+            "Update an existing antidetect & privacy preset.",
+            json!({
+                "preset_id": {"type": "string"},
+                "name": {"type": "string", "minLength": 1, "maxLength": 120},
+                "browser": {"type": "string", "enum": ["chrome", "edge", "safari", "firefox"]},
+                "os": {"type": "string", "enum": ["windows", "macos", "linux", "android", "ios"]},
+                "search_engine": {"type": "string", "enum": ["duckduckgo", "brave", "google", "bing", "yandex", "chromium"]},
+                "timezone": {"type": "string"},
+                "locale": {"type": "string"},
+                "webrtc_mode": {"type": "string", "enum": ["disabled", "proxy_only", "real"]},
+                "canvas_noise": {"type": "boolean"},
+                "audio_noise": {"type": "boolean"},
+                "disable_webgpu": {"type": "boolean"},
+                "block_trackers": {"type": "boolean"},
+                "clean_utm": {"type": "boolean"},
+                "clean_click_ids": {"type": "boolean"},
+                "block_third_party_cookies": {"type": "boolean"},
+                "do_not_track": {"type": "boolean"},
+                "block_location": {"type": "boolean"},
+                "block_camera": {"type": "boolean"},
+                "block_microphone": {"type": "boolean"},
+                "hide_profile_name": {"type": "boolean"},
+                "referer": {"type": "string", "enum": ["default", "third_party", "all"]},
+                "window_size": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}
+            }),
+            json!(["preset_id"]),
+            false,
+        ),
+        tool_full(
+            "delete_preset",
+            "GLOBAL ACTION: Delete a preset. Always call first without confirm: true to preview affected profiles, show to the user, and call with confirm: true only after explicit user approval.",
+            json!({
+                "preset_id": {"type": "string"},
+                "confirm": {"type": "boolean"}
+            }),
+            json!(["preset_id"]),
+            false,
+            true,
         ),
         tool(
             "delete_profile",
@@ -344,6 +423,76 @@ pub fn catalog(include_browser_actions: bool) -> Vec<Value> {
                 "profile_id": {"type": "string"}
             }),
             json!(["master_password"]),
+            true,
+        ),
+        tool(
+            "get_storage_config",
+            "Get active data directory, source, StorageConfig overrides, resolved paths and disk free space for all 7 storage categories, and log file paths.",
+            json!({}),
+            json!([]),
+            true,
+        ),
+        tool_full(
+            "configure_storage",
+            "GLOBAL ACTION: Change or migrate Hutr data directory or any storage category (profiles, workspaces, engines, media, screenshots, extensions, vault). Always call first with confirm=false (default) to get a dry-run preview, show it to the user, and call with confirm=true only after explicit user approval.",
+            json!({
+                "scope": {"type": "string", "enum": ["root", "profiles", "workspaces", "engines", "media", "screenshots", "extensions", "vault"]},
+                "target_path": {"type": "string"},
+                "copy_data": {"type": "boolean"},
+                "remove_old": {"type": "boolean"},
+                "confirm": {"type": "boolean"}
+            }),
+            json!(["scope"]),
+            false,
+            true,
+        ),
+        tool(
+            "list_engines",
+            "List installed managed Chromium builds, target package metadata, default Chromium path, system Google Chrome path, and enginesDir.",
+            json!({}),
+            json!([]),
+            true,
+        ),
+        tool_full(
+            "install_engine",
+            "GLOBAL ACTION: Download or install a Chromium engine module (~220 MB). Always call first with confirm=false (default) for a preview, ask user confirmation, and call with confirm=true only after explicit approval.",
+            json!({
+                "source_path": {"type": "string"},
+                "confirm": {"type": "boolean"}
+            }),
+            json!([]),
+            false,
+            true,
+        ),
+        tool(
+            "list_extensions",
+            "List installed browser extensions and optionally filter/mark status for a specific profile_id.",
+            json!({
+                "profile_id": {"type": "string"}
+            }),
+            json!([]),
+            true,
+        ),
+        tool_full(
+            "manage_extension",
+            "Manage browser extension modules. assign toggles an already installed extension for an MCP-enabled profile. install and remove are GLOBAL ACTIONS requiring confirm=false preview, showing it to the user, and confirm=true only after explicit approval.",
+            json!({
+                "action": {"type": "string", "enum": ["install", "assign", "remove"]},
+                "source_path": {"type": "string"},
+                "extension_id": {"type": "string"},
+                "profile_id": {"type": "string"},
+                "enabled": {"type": "boolean"},
+                "confirm": {"type": "boolean"}
+            }),
+            json!(["action"]),
+            false,
+            true,
+        ),
+        tool(
+            "system_diagnostics",
+            "Return Hutr version, OS/architecture, CPU threads, target/detected Chromium, system Google Chrome, data directory and source, disk free space, and log file paths (never secrets).",
+            json!({}),
+            json!([]),
             true,
         ),
     ];

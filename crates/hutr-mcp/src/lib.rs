@@ -199,6 +199,172 @@ fn parse_uuid(args: &Value, key: &str) -> Result<Uuid> {
     Uuid::parse_str(raw).with_context(|| format!("Invalid UUID for '{key}'"))
 }
 
+fn ensure_mcp_profile(data: &Path, id: Uuid) -> Result<()> {
+    let store = hutr_store::Store::open(&data.join("hutr.db"))?;
+    let opts = store.workspace(id)?;
+    ensure!(opts.mcp, "Доступ MCP к профилю отключён");
+    Ok(())
+}
+
+fn parse_window_size(args: &Value) -> Option<[u32; 2]> {
+    args.get("window_size")
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            if arr.len() != 2 {
+                return None;
+            }
+            let w = u32::try_from(arr[0].as_u64()?).ok()?;
+            let h = u32::try_from(arr[1].as_u64()?).ok()?;
+            Some([w, h])
+        })
+}
+
+fn patch_settings_from_args(settings: &mut hutr_core::model::ProfileSettings, args: &Value, allow_full_privacy: bool) {
+    if let Some(ws) = parse_window_size(args) {
+        settings.window_size = Some(ws);
+    }
+    if allow_full_privacy {
+        if let Some(se) = args.get("search_engine").and_then(Value::as_str) {
+            settings.search_engine = match se {
+                "duckduckgo" => Some(hutr_core::model::SearchEngine::Duckduckgo),
+                "brave" => Some(hutr_core::model::SearchEngine::Brave),
+                "google" => Some(hutr_core::model::SearchEngine::Google),
+                "bing" => Some(hutr_core::model::SearchEngine::Bing),
+                "yandex" => Some(hutr_core::model::SearchEngine::Yandex),
+                "chromium" => Some(hutr_core::model::SearchEngine::Chromium),
+                _ => settings.search_engine.clone(),
+            };
+        }
+    }
+    let has_emu = [
+        "browser",
+        "os",
+        "timezone",
+        "locale",
+        "webrtc_mode",
+        "canvas_noise",
+        "audio_noise",
+        "disable_webgpu",
+    ]
+    .iter()
+    .any(|k| args.get(*k).is_some());
+    if has_emu {
+        let mut emu = settings.emulation.take().unwrap_or_default();
+        if let Some(os_str) = args.get("os").and_then(Value::as_str) {
+            emu.operating_system = Some(match os_str.to_ascii_lowercase().as_str() {
+                "macos" => hutr_core::model::BrowserOs::Macos,
+                "linux" => hutr_core::model::BrowserOs::Linux,
+                "android" => hutr_core::model::BrowserOs::Android,
+                "ios" | "iphone" => hutr_core::model::BrowserOs::Ios,
+                _ => hutr_core::model::BrowserOs::Windows,
+            });
+        }
+        if let Some(br_str) = args.get("browser").and_then(Value::as_str) {
+            emu.target_browser = Some(match br_str.to_ascii_lowercase().as_str() {
+                "edge" => hutr_core::TargetBrowser::Edge,
+                "safari" => hutr_core::TargetBrowser::Safari,
+                "firefox" => hutr_core::TargetBrowser::Firefox,
+                _ => hutr_core::TargetBrowser::Chrome,
+            });
+        }
+        if let Some(tz) = args.get("timezone").and_then(Value::as_str) {
+            emu.timezone = (!tz.is_empty()).then(|| tz.to_owned());
+        }
+        if let Some(loc) = args.get("locale").and_then(Value::as_str) {
+            emu.locale = (!loc.is_empty()).then(|| loc.to_owned());
+        }
+        if let Some(mode) = args.get("webrtc_mode").and_then(Value::as_str) {
+            emu.webrtc_mode = (!mode.is_empty()).then(|| mode.to_owned());
+        }
+        if let Some(v) = args.get("canvas_noise").and_then(Value::as_bool) {
+            emu.canvas_noise = v;
+        }
+        if let Some(v) = args.get("audio_noise").and_then(Value::as_bool) {
+            emu.audio_noise = v;
+        }
+        if let Some(v) = args.get("disable_webgpu").and_then(Value::as_bool) {
+            emu.disable_webgpu = v;
+        }
+        settings.emulation = Some(emu);
+    }
+    let has_privacy = [
+        "block_trackers",
+        "clean_utm",
+        "clean_click_ids",
+        "block_third_party_cookies",
+        "do_not_track",
+        "block_location",
+        "block_camera",
+        "block_microphone",
+        "hide_profile_name",
+        "referer",
+    ]
+    .iter()
+    .any(|k| args.get(*k).is_some());
+    if has_privacy {
+        let mut p = settings.privacy.take().unwrap_or_default();
+        if let Some(v) = args.get("block_trackers").and_then(Value::as_bool) {
+            p.block_trackers = v;
+        }
+        if let Some(v) = args.get("clean_utm").and_then(Value::as_bool) {
+            p.clean_utm = v;
+        }
+        if let Some(v) = args.get("clean_click_ids").and_then(Value::as_bool) {
+            p.clean_click_ids = v;
+        }
+        if let Some(v) = args.get("block_third_party_cookies").and_then(Value::as_bool) {
+            p.block_third_party_cookies = v;
+        }
+        if let Some(v) = args.get("do_not_track").and_then(Value::as_bool) {
+            p.do_not_track = v;
+        }
+        if allow_full_privacy {
+            if let Some(v) = args.get("block_location").and_then(Value::as_bool) {
+                p.block_location = v;
+            }
+            if let Some(v) = args.get("block_camera").and_then(Value::as_bool) {
+                p.block_camera = v;
+            }
+            if let Some(v) = args.get("block_microphone").and_then(Value::as_bool) {
+                p.block_microphone = v;
+            }
+            if let Some(v) = args.get("hide_profile_name").and_then(Value::as_bool) {
+                p.hide_profile_name = v;
+            }
+            if let Some(ref_str) = args.get("referer").and_then(Value::as_str) {
+                p.referer = match ref_str {
+                    "third_party" => hutr_core::model::Referer::ThirdParty,
+                    "all" => hutr_core::model::Referer::All,
+                    _ => hutr_core::model::Referer::Default,
+                };
+            }
+        }
+        settings.privacy = Some(p);
+    }
+}
+
+fn parse_storage_category(scope: &str) -> Result<Option<hutr_core::paths::StorageCategory>> {
+    use hutr_core::paths::StorageCategory;
+    match scope {
+        "root" => Ok(None),
+        "profiles" => Ok(Some(StorageCategory::Profiles)),
+        "workspaces" => Ok(Some(StorageCategory::Workspaces)),
+        "engines" => Ok(Some(StorageCategory::Engines)),
+        "media" => Ok(Some(StorageCategory::Media)),
+        "screenshots" => Ok(Some(StorageCategory::Screenshots)),
+        "extensions" => Ok(Some(StorageCategory::Extensions)),
+        "vault" => Ok(Some(StorageCategory::Vault)),
+        _ => anyhow::bail!("Invalid storage scope: {scope}"),
+    }
+}
+
+fn disk_pair_json(pair: Option<(u64, u64)>) -> Value {
+    match pair {
+        Some((free, total)) => json!({"freeBytes": free, "totalBytes": total}),
+        None => Value::Null,
+    }
+}
+
 fn execute_tool(
     data: &Path,
     backend: &mut Backend,
@@ -464,8 +630,32 @@ fn execute_tool(
             }
             Ok(out)
         }
+        "get_profile_details" => {
+            let id = parse_uuid(args, "profile_id")?;
+            ensure_mcp_profile(data, id)?;
+            let store = hutr_store::Store::open(&data.join("hutr.db"))?;
+            let snapshot = store.snapshot()?;
+            let profile = snapshot.profiles.get(&id).context("Profile not found")?;
+            let workspace = store.workspace(id)?;
+            let dirs = hutr_core::paths::AppDirs::load(data);
+            Ok(json!({
+                "id": id.to_string(),
+                "name": profile.name,
+                "presetId": profile.preset_id,
+                "disposable": profile.disposable,
+                "icon": profile.icon,
+                "iconColor": profile.icon_color,
+                "settings": profile.settings,
+                "workspace": workspace,
+                "directories": {
+                    "profileDir": dirs.profile_dir(id),
+                    "workspaceDir": dirs.workspace_dir(id)
+                }
+            }))
+        }
         "update_profile" => {
             let id = parse_uuid(args, "profile_id")?;
+            ensure_mcp_profile(data, id)?;
             let store = hutr_store::Store::open(&data.join("hutr.db"))?;
             let snapshot = store.snapshot()?;
             let mut profile = snapshot.profiles.get(&id).context("Profile not found")?.clone();
@@ -479,6 +669,17 @@ fn execute_tool(
                     let pid = Uuid::parse_str(proxy_raw).context("Invalid proxy_id UUID")?;
                     profile.settings.proxy = Some(hutr_core::model::Binding::Single(pid));
                 }
+            }
+            if let Some(preset_raw) = args.get("preset_id").and_then(Value::as_str) {
+                if preset_raw.is_empty() {
+                    profile.preset_id = None;
+                } else {
+                    let pid = Uuid::parse_str(preset_raw).context("Invalid preset_id UUID")?;
+                    profile.preset_id = Some(pid);
+                }
+            }
+            if let Some(disposable) = args.get("disposable").and_then(Value::as_bool) {
+                profile.disposable = disposable;
             }
             if let Some(urls) = args.get("start_urls").and_then(Value::as_array) {
                 let list: Vec<String> = urls
@@ -503,15 +704,104 @@ fn execute_tool(
                     profile.icon_color = Some(color);
                 }
             }
+            patch_settings_from_args(&mut profile.settings, args, false);
             let value = serde_json::to_value(profile)?;
             let rpc_json = json!({"method": "save", "entity": "profile", "id": id, "value": value});
-            backend.call_rpc(
+            let out = backend.call_rpc(
                 data,
                 rpc_json,
                 Some(commands::Rpc::Save {
                     entity: "profile".into(),
                     id: Some(id),
                     value,
+                }),
+            )?;
+            if let Some(folder) = args.get("folder").and_then(Value::as_str) {
+                let changes = hutr_core::organization::Changes {
+                    folder: Some(folder.to_owned()),
+                    ..Default::default()
+                };
+                store.organize(vec![id], changes)?;
+            }
+            let has_ws = ["shared_folders", "system_chrome", "managed_engine_id"]
+                .iter()
+                .any(|k| args.get(*k).is_some());
+            if has_ws {
+                let old_ws = store.workspace(id)?;
+                let mut next_ws = old_ws.clone();
+                if let Some(v) = args.get("shared_folders").and_then(Value::as_bool) {
+                    next_ws.shared_folders = v;
+                }
+                if let Some(v) = args.get("system_chrome").and_then(Value::as_bool) {
+                    next_ws.system_chrome = v;
+                }
+                if let Some(raw) = args.get("managed_engine_id").and_then(Value::as_str) {
+                    if raw.is_empty() {
+                        next_ws.managed = None;
+                    } else {
+                        next_ws.managed = Some(Uuid::parse_str(raw).context("Invalid managed_engine_id UUID")?);
+                    }
+                }
+                if next_ws != old_ws {
+                    store.set_workspace(id, &old_ws, &next_ws)?;
+                }
+            }
+            Ok(out)
+        }
+        "list_presets" => {
+            let rpc_json = json!({"method": "list_presets"});
+            backend.call_rpc(data, rpc_json, Some(commands::Rpc::ListPresets))
+        }
+        "update_preset" => {
+            let id = parse_uuid(args, "preset_id")?;
+            let store = hutr_store::Store::open(&data.join("hutr.db"))?;
+            let snapshot = store.snapshot()?;
+            let mut preset = snapshot.presets.get(&id).context("Preset not found")?.clone();
+            if let Some(name) = args.get("name").and_then(Value::as_str) {
+                preset.name = name.to_owned();
+            }
+            patch_settings_from_args(&mut preset, args, true);
+            let value = serde_json::to_value(preset)?;
+            let rpc_json = json!({"method": "save", "entity": "preset", "id": id, "value": value});
+            backend.call_rpc(
+                data,
+                rpc_json,
+                Some(commands::Rpc::Save {
+                    entity: "preset".into(),
+                    id: Some(id),
+                    value,
+                }),
+            )
+        }
+        "delete_preset" => {
+            let id = parse_uuid(args, "preset_id")?;
+            let confirm = args.get("confirm").and_then(Value::as_bool).unwrap_or(false);
+            let store = hutr_store::Store::open(&data.join("hutr.db"))?;
+            let snapshot = store.snapshot()?;
+            let preset = snapshot.presets.get(&id).context("Preset not found")?;
+            let affected: Vec<Value> = snapshot
+                .profiles
+                .iter()
+                .filter(|(_, p)| p.preset_id == Some(id))
+                .map(|(pid, p)| json!({"id": pid.to_string(), "name": p.name}))
+                .collect();
+            if !confirm {
+                return Ok(json!({
+                    "requiresConfirmation": true,
+                    "action": "delete_preset",
+                    "presetId": id.to_string(),
+                    "name": preset.name,
+                    "affectedProfiles": affected,
+                    "message": "Покажите пользователю список затронутых профилей и повторите вызов с confirm: true после явного подтверждения."
+                }));
+            }
+            let rpc_json = json!({"method": "delete", "entity": "preset", "id": id});
+            backend.call_rpc(
+                data,
+                rpc_json,
+                Some(commands::Rpc::Delete {
+                    entity: "preset".into(),
+                    id,
                 }),
             )
         }
@@ -807,6 +1097,323 @@ fn execute_tool(
                 })
                 .collect();
             Ok(json!({"entries": entries}))
+        }
+        "get_storage_config" => {
+            use hutr_core::paths::{
+                AppDirs, StorageCategory, app_log_path, bootstrap_storage_file,
+                detect_data_dir_source, dir_size, disk_space, setup_log_path,
+            };
+            let exe = std::env::current_exe().unwrap_or_default();
+            let source = detect_data_dir_source(&exe, false);
+            let dirs = AppDirs::load(data);
+            let mut categories = Vec::new();
+            for &cat in StorageCategory::ALL {
+                let p = dirs.category_dir(cat);
+                let (bytes, files) = dir_size(&p);
+                categories.push(json!({
+                    "scope": cat.subdir(),
+                    "label": cat.label(),
+                    "path": p,
+                    "custom": dirs.config.get(cat).is_some(),
+                    "sizeBytes": bytes,
+                    "fileCount": files,
+                    "disk": disk_pair_json(disk_space(&p))
+                }));
+            }
+            Ok(json!({
+                "dataDir": data,
+                "dataSource": source.label(),
+                "bootstrapConfig": bootstrap_storage_file().ok(),
+                "storageConfig": dirs.config,
+                "disk": disk_pair_json(disk_space(data)),
+                "categories": categories,
+                "appLog": app_log_path(),
+                "setupLog": setup_log_path()
+            }))
+        }
+        "configure_storage" => {
+            use hutr_core::paths::{
+                AppDirs, DataDirSource, MigrationProgress, default_data_directory,
+                detect_data_dir_source, dir_size, disk_space, migrate_category, migrate_root,
+                validate_migration_paths,
+            };
+            let scope = args.get("scope").and_then(Value::as_str).context("Missing scope")?;
+            let category = parse_storage_category(scope)?;
+            let target_raw = args.get("target_path").and_then(Value::as_str).map(str::trim);
+            let target = target_raw.filter(|s| !s.is_empty()).map(std::path::PathBuf::from);
+            let copy_data = args.get("copy_data").and_then(Value::as_bool).unwrap_or(true);
+            let remove_old = args.get("remove_old").and_then(Value::as_bool).unwrap_or(false);
+            let confirm = args.get("confirm").and_then(Value::as_bool).unwrap_or(false);
+
+            let exe = std::env::current_exe().unwrap_or_default();
+            let source = detect_data_dir_source(&exe, false);
+            if category.is_none() && matches!(source, DataDirSource::EnvOverride | DataDirSource::Portable) {
+                anyhow::bail!("Основной каталог данных зафиксирован ({}) и не может быть изменён через MCP", source.label());
+            }
+            let dirs = AppDirs::load(data);
+            let from_path = match category {
+                Some(cat) => dirs.category_dir(cat),
+                None => data.to_path_buf(),
+            };
+            let to_path = match (&target, category) {
+                (Some(p), _) => p.clone(),
+                (None, Some(cat)) => data.join(cat.subdir()),
+                (None, None) => default_data_directory()?,
+            };
+            validate_migration_paths(&from_path, &to_path)?;
+            let st = backend
+                .call_rpc(data, json!({"method": "state"}), Some(commands::Rpc::State))
+                .unwrap_or_default();
+            let active_sessions = st["sessions"].as_object().map(|m| m.len()).unwrap_or(0);
+            let (size_bytes, file_count) = if copy_data { dir_size(&from_path) } else { (0, 0) };
+            let target_free = disk_space(&to_path).map(|(free, _)| free);
+            let restart_required = category.is_none();
+
+            if !confirm {
+                return Ok(json!({
+                    "requiresConfirmation": true,
+                    "action": "configure_storage",
+                    "scope": scope,
+                    "from": from_path,
+                    "to": to_path,
+                    "copyData": copy_data,
+                    "removeOld": remove_old,
+                    "sizeBytes": size_bytes,
+                    "fileCount": file_count,
+                    "targetDiskFreeBytes": target_free,
+                    "activeSessions": active_sessions,
+                    "restartRequired": restart_required,
+                    "message": "Покажите план переноса пользователю и повторите вызов с confirm: true после явного подтверждения."
+                }));
+            }
+            let needs_stopped = category.is_none_or(|cat| cat.requires_stopped_profiles());
+            ensure!(
+                !needs_stopped || active_sessions == 0,
+                "Остановите все запущенные профили ({active_sessions}) перед переносом"
+            );
+            let sync_bootstrap = matches!(source, DataDirSource::Default | DataDirSource::CustomConfig);
+            let progress = MigrationProgress::default();
+            let new_path = match category {
+                Some(cat) => migrate_category(data, cat, target, copy_data, remove_old, sync_bootstrap, &progress)?,
+                None => migrate_root(
+                    data,
+                    target,
+                    copy_data,
+                    remove_old,
+                    |tmp_db| hutr_store::Store::open(&data.join("hutr.db"))?.backup_to(tmp_db),
+                    &progress,
+                )?,
+            };
+            Ok(json!({
+                "applied": true,
+                "scope": scope,
+                "newPath": new_path,
+                "copyData": copy_data,
+                "removeOld": remove_old,
+                "restartRequired": restart_required
+            }))
+        }
+        "list_engines" => {
+            let dirs = hutr_core::paths::AppDirs::load(data);
+            let installed: Vec<Value> = hutr_launcher::engines::installed(data)?
+                .into_iter()
+                .map(|(id, version)| json!({"id": id.to_string(), "version": version}))
+                .collect();
+            let pkg = hutr_launcher::engines::package().ok().map(|p| {
+                json!({
+                    "version": p.version,
+                    "sizeBytes": p.size
+                })
+            });
+            Ok(json!({
+                "enginesDir": dirs.engines_dir(),
+                "defaultChromium": hutr_launcher::engine::find_chromium().ok(),
+                "systemChrome": hutr_launcher::engine::find_system_chrome(),
+                "installed": installed,
+                "availablePackage": pkg
+            }))
+        }
+        "install_engine" => {
+            let source = args
+                .get("source_path")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(std::path::PathBuf::from);
+            let confirm = args.get("confirm").and_then(Value::as_bool).unwrap_or(false);
+            let pkg = hutr_launcher::engines::package()?;
+            let engines_dir = hutr_core::paths::AppDirs::load(data).engines_dir();
+            if !confirm {
+                return Ok(json!({
+                    "requiresConfirmation": true,
+                    "action": "install_engine",
+                    "version": pkg.version,
+                    "sizeBytes": pkg.size,
+                    "source": source.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "GitHub".into()),
+                    "destination": engines_dir,
+                    "diskFreeBytes": hutr_core::paths::disk_space(&engines_dir).map(|(free, _)| free),
+                    "message": "Покажите пользователю источник, версию и размер модуля, затем повторите вызов с confirm: true после явного подтверждения."
+                }));
+            }
+            let data_buf = data.to_path_buf();
+            let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let id = backend.run_async(hutr_launcher::engines::install(data_buf, source, progress))??;
+            Ok(json!({
+                "installed": true,
+                "engineId": id.to_string(),
+                "version": pkg.version
+            }))
+        }
+        "list_extensions" => {
+            let profile_filter = args
+                .get("profile_id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(Uuid::parse_str)
+                .transpose()?;
+            let lib = hutr_fingerprint::extensions::Library::load(data)?;
+            let items: Vec<Value> = lib
+                .0
+                .into_iter()
+                .map(|ext| {
+                    let enabled = profile_filter.map(|pid| ext.profiles.contains(&pid));
+                    json!({
+                        "id": ext.id().to_string(),
+                        "name": ext.name,
+                        "version": ext.version,
+                        "path": ext.path,
+                        "profileCount": ext.profiles.len(),
+                        "enabledForProfile": enabled
+                    })
+                })
+                .collect();
+            Ok(json!({"extensions": items}))
+        }
+        "manage_extension" => {
+            let action = args.get("action").and_then(Value::as_str).context("Missing action")?;
+            let confirm = args.get("confirm").and_then(Value::as_bool).unwrap_or(false);
+            match action {
+                "install" => {
+                    let src_raw = args
+                        .get("source_path")
+                        .and_then(Value::as_str)
+                        .context("Missing source_path")?;
+                    let src = std::path::PathBuf::from(src_raw);
+                    ensure!(src.exists(), "Путь к расширению не найден");
+                    let ext_dir = hutr_core::paths::AppDirs::load(data).extensions_dir();
+                    let (size_bytes, file_count) = hutr_core::paths::dir_size(&src);
+                    if !confirm {
+                        return Ok(json!({
+                            "requiresConfirmation": true,
+                            "action": "manage_extension:install",
+                            "sourcePath": src,
+                            "extensionsDir": ext_dir,
+                            "sizeBytes": size_bytes,
+                            "fileCount": file_count,
+                            "diskFreeBytes": hutr_core::paths::disk_space(&ext_dir).map(|(free, _)| free),
+                            "message": "Покажите пользователю путь и размер расширения, затем повторите вызов с confirm: true после явного подтверждения."
+                        }));
+                    }
+                    let is_archive = src.is_file()
+                        && src
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("crx"));
+                    let installed_id = hutr_fingerprint::extensions::Library::update(data, |lib| {
+                        let next = if is_archive {
+                            lib.with_archive_import(data, &src)?
+                        } else {
+                            lib.with_import(&src)?
+                        };
+                        let added = next.0.last().map(|e| e.id());
+                        *lib = next;
+                        Ok(added)
+                    })?;
+                    Ok(json!({
+                        "installed": true,
+                        "extensionId": installed_id.map(|id| id.to_string())
+                    }))
+                }
+                "remove" => {
+                    let ext_id = parse_uuid(args, "extension_id")?;
+                    let lib = hutr_fingerprint::extensions::Library::load(data)?;
+                    let target = lib
+                        .0
+                        .iter()
+                        .find(|e| e.id() == ext_id)
+                        .context("Extension not found")?;
+                    if !confirm {
+                        return Ok(json!({
+                            "requiresConfirmation": true,
+                            "action": "manage_extension:remove",
+                            "extensionId": ext_id.to_string(),
+                            "name": target.name,
+                            "version": target.version,
+                            "path": target.path,
+                            "affectedProfiles": target.profiles.len(),
+                            "message": "Покажите пользователю информацию о расширении и числе затронутых профилей, затем повторите вызов с confirm: true после явного подтверждения."
+                        }));
+                    }
+                    hutr_fingerprint::extensions::Library::update(data, |current| {
+                        current.0.retain(|e| e.id() != ext_id);
+                        Ok(())
+                    })?;
+                    Ok(json!({"removed": true, "extensionId": ext_id.to_string()}))
+                }
+                "assign" => {
+                    let ext_id = parse_uuid(args, "extension_id")?;
+                    let profile_id = parse_uuid(args, "profile_id")?;
+                    ensure_mcp_profile(data, profile_id)?;
+                    let enabled = args.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                    let (enable, disable) = if enabled {
+                        (vec![ext_id], Vec::new())
+                    } else {
+                        (Vec::new(), vec![ext_id])
+                    };
+                    let rpc_json = json!({
+                        "method": "patch_profile_extensions",
+                        "ids": [profile_id],
+                        "enable": enable,
+                        "disable": disable
+                    });
+                    backend.call_rpc(
+                        data,
+                        rpc_json,
+                        Some(commands::Rpc::PatchProfileExtensions {
+                            ids: vec![profile_id],
+                            enable,
+                            disable,
+                        }),
+                    )
+                }
+                _ => anyhow::bail!("Invalid manage_extension action: {action}"),
+            }
+        }
+        "system_diagnostics" => {
+            use hutr_core::paths::{
+                AppDirs, app_log_path, bootstrap_storage_file, detect_data_dir_source, disk_space,
+                setup_log_path,
+            };
+            let meta: Value = serde_json::from_str(include_str!("../../../packaging/chromium.json"))?;
+            let exe = std::env::current_exe().unwrap_or_default();
+            let source = detect_data_dir_source(&exe, false);
+            let dirs = AppDirs::load(data);
+            Ok(json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "os": std::env::consts::OS,
+                "arch": std::env::consts::ARCH,
+                "cpuThreads": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0),
+                "executable": exe,
+                "targetChromium": meta["version"],
+                "defaultChromium": hutr_launcher::engine::find_chromium().ok(),
+                "systemChrome": hutr_launcher::engine::find_system_chrome(),
+                "dataDir": data,
+                "dataSource": source.label(),
+                "bootstrapConfig": bootstrap_storage_file().ok(),
+                "dbSizeBytes": std::fs::metadata(dirs.database()).map(|m| m.len()).unwrap_or(0),
+                "disk": disk_pair_json(disk_space(data)),
+                "appLog": app_log_path(),
+                "setupLog": setup_log_path()
+            }))
         }
         _ => anyhow::bail!("Unknown tool"),
     }
