@@ -217,3 +217,17 @@ pub fn generate_fingerprint_script_with_version(
     let json = serde_json::to_string(&cfg).expect("serialize fingerprint config");
     format!("{}({json});", include_str!("../assets/fingerprint.js").trim())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fingerprint_script_guards_location_in_workers() {
+        let script = generate_fingerprint_script(&Emulation::default());
+        assert!(script.contains("globalThis.WorkerGlobalScope"));
+        assert!(script.contains("const isDiag = !isWorker && Boolean("));
+        assert!(script.contains("globalThis.location.pathname === '/diagnostics.html'"));
+        assert!(script.contains("typeof globalThis.origin === 'string'"));
+    }
+}

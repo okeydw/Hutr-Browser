@@ -1,7 +1,8 @@
 (function(config) {
     'use strict';
     if (!config || typeof config !== 'object') return;
-    const isDiag = Boolean(
+    const isWorker = typeof globalThis.WorkerGlobalScope === 'function' && globalThis instanceof globalThis.WorkerGlobalScope;
+    const isDiag = !isWorker && Boolean(
         globalThis.location &&
         globalThis.location.protocol === 'chrome-extension:' &&
         globalThis.location.pathname === '/diagnostics.html'
