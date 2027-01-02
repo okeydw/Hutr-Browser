@@ -119,6 +119,34 @@ impl Panel {
         self.click_point(point);
     }
 
+    fn scroll_into_view(&mut self, caption: &str) {
+        let pointer = pos2(self.screen.x * 0.5, self.screen.y * 0.6);
+        let bounds = Rect::from_min_size(Pos2::ZERO, self.screen);
+        for _ in 0..40 {
+            self.draw(vec![]);
+            let output = self.draw(vec![]);
+            let visible = output.shapes.iter().rev().any(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text().starts_with(caption) => {
+                    let point = t.pos + t.galley.rect.min.to_vec2() + vec2(8., 6.);
+                    s.clip_rect.contains(point) && bounds.contains(point)
+                }
+                _ => false,
+            });
+            if visible {
+                return;
+            }
+            self.draw(vec![
+                Event::PointerMoved(pointer),
+                Event::MouseWheel {
+                    unit: MouseWheelUnit::Point,
+                    delta: vec2(0., -120.),
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        panic!("Missing after scrolling: {caption}");
+    }
+
     fn click_point(&mut self, point: Pos2) {
         let press = |pressed| Event::PointerButton {
             pos: point,
@@ -189,7 +217,8 @@ async fn system_controls_work_for_local_profiles() -> Result<()> {
     for (width,height,light) in [(850.,560.,true),(1200.,700.,false)] {
         let mut panel=Panel::new(&manager,dir.path(),width,height,light,Page::Settings)?;
         theme::system_fonts(&panel.ctx);
-        panel.click("Файлы");
+        panel.click("Хранилище");
+        panel.scroll_into_view("Отдельные папки");
         panel.click("Отдельные папки");
         assert!(manager.store.workspace(id)?.shared_folders);
         panel.click("Отдельные папки");
