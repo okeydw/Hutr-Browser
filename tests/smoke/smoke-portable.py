@@ -213,7 +213,15 @@ def main():
         prepare_form(folder / "Data")
         profile = run_profile(folder, env, files)
         assert {file.name for file in folder.iterdir()} == {executable.name, "Data"}
-        moved = folder.rename(root / "Hutr moved")
+        moved_target = root / "Hutr moved"
+        for attempt in range(20):
+            try:
+                moved = folder.rename(moved_target)
+                break
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.25)
         run_profile(moved, env, files, profile)
     print(f"Portable passed: {len(files)} embedded files, Chromium launch, cleanup, active, copied and archived profiles after relocation")
 

@@ -1240,20 +1240,39 @@ fn execute_tool(
                 .filter(|s| !s.trim().is_empty())
                 .map(std::path::PathBuf::from);
             let confirm = args.get("confirm").and_then(Value::as_bool).unwrap_or(false);
-            let pkg = hutr_launcher::engines::package()?;
             let engines_dir = hutr_core::paths::AppDirs::load(data).engines_dir();
             if !confirm {
-                return Ok(json!({
-                    "requiresConfirmation": true,
-                    "action": "install_engine",
-                    "version": pkg.version,
-                    "sizeBytes": pkg.size,
-                    "source": source.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "GitHub".into()),
-                    "destination": engines_dir,
-                    "diskFreeBytes": hutr_core::paths::disk_space(&engines_dir).map(|(free, _)| free),
-                    "message": "Покажите пользователю источник, версию и размер модуля, затем повторите вызов с confirm: true после явного подтверждения."
-                }));
+                let source_text = source
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "GitHub".into());
+                let free = hutr_core::paths::disk_space(&engines_dir).map(|(f, _)| f);
+                return match hutr_launcher::engines::package().ok() {
+                    Some(pkg) => Ok(json!({
+                        "requiresConfirmation": true,
+                        "supported": true,
+                        "action": "install_engine",
+                        "version": pkg.version,
+                        "sizeBytes": pkg.size,
+                        "source": source_text,
+                        "destination": engines_dir,
+                        "diskFreeBytes": free,
+                        "message": "Покажите пользователю источник, версию и размер модуля, затем повторите вызов с confirm: true после явного подтверждения."
+                    })),
+                    None => Ok(json!({
+                        "requiresConfirmation": true,
+                        "supported": false,
+                        "action": "install_engine",
+                        "version": Value::Null,
+                        "sizeBytes": Value::Null,
+                        "source": source_text,
+                        "destination": engines_dir,
+                        "diskFreeBytes": free,
+                        "message": "Автозагрузка движка Chromium для этой платформы недоступна; используйте системный Chromium/Google Chrome или переменную HUTR_CHROMIUM."
+                    })),
+                };
             }
+            let pkg = hutr_launcher::engines::package()?;
             let data_buf = data.to_path_buf();
             let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
             let id = backend.run_async(hutr_launcher::engines::install(data_buf, source, progress))??;
